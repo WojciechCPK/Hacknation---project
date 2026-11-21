@@ -1,0 +1,1338 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="referrer" content="no-referrer-when-downgrade">
+    <title>Wybór działki i plonu - czysty JavaScript</title>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+        body {
+            font-family: system-ui, sans-serif;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background-color: #f4f4f9;
+            color: #222;
+        }
+        #map-viewport {
+            position: relative;
+            width: 100%;
+            max-width: 920px;
+            height: 480px;
+            overflow: hidden;
+            border-radius: 8px;
+            border: 1px solid #cfd8dc;
+            background-color: #dce6ef;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+            margin-bottom: 16px;
+            cursor: grab;
+            touch-action: none;
+            user-select: none;
+        }
+        #map-viewport.dragging {
+            cursor: grabbing;
+        }
+        #tile-layer {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+        }
+        .map-tile {
+            position: absolute;
+            width: 256px;
+            height: 256px;
+            user-select: none;
+            pointer-events: none;
+        }
+        #pin {
+            position: absolute;
+            left: 0;
+            top: 0;
+            width: 28px;
+            height: 40px;
+            margin-left: -14px;
+            margin-top: -40px;
+            pointer-events: none;
+            display: none;
+            z-index: 10;
+            filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.4));
+        }
+        .map-controls {
+            position: absolute;
+            top: 12px;
+            left: 12px;
+            z-index: 20;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .map-controls button {
+            width: 34px;
+            height: 34px;
+            padding: 0;
+            font-size: 20px;
+            font-weight: bold;
+            background: #fff;
+            color: #222;
+            border: 1px solid #bbb;
+            border-radius: 5px;
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+            cursor: pointer;
+        }
+        .map-controls button:hover {
+            background: #f0f0f0;
+        }
+        .layer-switcher {
+            position: absolute;
+            top: 12px;
+            right: 12px;
+            z-index: 20;
+            background: #fff;
+            padding: 6px 8px;
+            border-radius: 5px;
+            border: 1px solid #bbb;
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+            font-size: 13px;
+        }
+        .layer-switcher select {
+            font-size: 13px;
+            padding: 2px 4px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+        }
+        .attribution {
+            position: absolute;
+            right: 8px;
+            bottom: 6px;
+            z-index: 20;
+            background: rgba(255, 255, 255, 0.85);
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-size: 11px;
+            color: #333;
+            pointer-events: none;
+        }
+        .panel {
+            width: 100%;
+            max-width: 920px;
+            background: #fff;
+            padding: 16px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+            margin-bottom: 16px;
+        }
+        .field-group {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            margin-bottom: 14px;
+        }
+        .crop-label {
+            display: flex;
+            flex-direction: column;
+            font-weight: 600;
+            font-size: 0.9rem;
+            margin-bottom: 12px;
+        }
+        .crop-label input {
+            padding: 0.5rem;
+            margin-top: 0.25rem;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            font-size: 1rem;
+            width: 100%;
+        }
+        .hint {
+            font-size: 0.8rem;
+            color: #64748b;
+            margin-top: 0.25rem;
+            font-weight: 400;
+            line-height: 1.4;
+        }
+        .error {
+            color: #dc2626;
+            font-size: 0.85rem;
+            margin: 0 0 10px 0;
+            min-height: 1.2em;
+        }
+        .inline-row {
+            display: flex;
+            gap: 8px;
+        }
+        .inline-row input {
+            flex: 1;
+            padding: 0.5rem;
+            font-size: 1rem;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+        }
+        .meta-info {
+            font-size: 0.8rem;
+            color: #64748b;
+        }
+        .parcel-box {
+            padding: 10px 12px;
+            border-radius: 6px;
+            border: 1px solid #d0d7de;
+            background: #f8fafc;
+            font-size: 15px;
+        }
+        .parcel-box.ok {
+            border-color: #188038;
+            background: #eefaf1;
+            color: #135e29;
+        }
+        .parcel-box.error-box {
+            border-color: #dc2626;
+            background: #fdecec;
+            color: #a50e0e;
+            font-weight: 600;
+        }
+        .actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        .actions button,
+        .inline-row button,
+        #saved-list button {
+            padding: 0.6rem 1rem;
+            font-size: 0.95rem;
+            background-color: #2563eb;
+            color: #fff;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .actions button:hover:not(:disabled),
+        .inline-row button:hover:not(:disabled) {
+            background-color: #1d4ed8;
+        }
+        .actions button.secondary,
+        .inline-row button.secondary {
+            background-color: #64748b;
+        }
+        .actions button.secondary:hover:not(:disabled),
+        .inline-row button.secondary:hover:not(:disabled) {
+            background-color: #475569;
+        }
+        .actions button.success {
+            background-color: #0f766e;
+        }
+        .actions button.success:hover:not(:disabled) {
+            background-color: #115e59;
+        }
+        .actions button.danger,
+        #saved-list button.danger {
+            background-color: #dc2626;
+        }
+        button:disabled {
+            background-color: #94a3b8 !important;
+            cursor: not-allowed;
+        }
+        #status {
+            margin-top: 10px;
+            font-weight: 600;
+            min-height: 20px;
+            font-size: 0.9rem;
+        }
+        #saved-list {
+            list-style: none;
+            padding: 0;
+            margin: 12px 0 0 0;
+        }
+        #saved-list li {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            padding: 8px 10px;
+            border-bottom: 1px solid #eee;
+            font-size: 14px;
+        }
+        #saved-list li button {
+            padding: 4px 10px;
+            font-size: 12px;
+        }
+        .empty-note {
+            color: #64748b;
+            font-size: 14px;
+        }
+        .badge {
+            display: inline-block;
+            padding: 2px 7px;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: bold;
+            background: #e8f0fe;
+            color: #174ea6;
+            margin-right: 6px;
+        }
+        .badge.crop {
+            background: #e6f4ea;
+            color: #0f766e;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="map-viewport">
+        <div id="tile-layer"></div>
+
+        <div id="pin">
+            <svg width="28" height="40" viewBox="0 0 28 40" xmlns="http://www.w3.org/2000/svg">
+                <path d="M14 0C6.27 0 0 6.27 0 14c0 10.5 14 26 14 26s14-15.5 14-26C28 6.27 21.73 0 14 0z"
+                      fill="#d93025" stroke="#ffffff" stroke-width="2" />
+                <circle cx="14" cy="14" r="5" fill="#ffffff" />
+            </svg>
+        </div>
+
+        <div class="map-controls">
+            <button id="zoom-in" type="button" title="Przybliż">+</button>
+            <button id="zoom-out" type="button" title="Oddal">−</button>
+        </div>
+
+        <div class="layer-switcher">
+            <label for="provider-select">Mapa: </label>
+            <select id="provider-select">
+                <option value="carto">CARTO (OpenStreetMap)</option>
+                <option value="esri_street">Esri Ulice</option>
+                <option value="esri_sat">Esri Satelita</option>
+                <option value="osm">OpenStreetMap</option>
+            </select>
+        </div>
+
+        <div class="attribution" id="attribution">© OpenStreetMap © CARTO</div>
+    </div>
+
+    <div class="panel">
+        <div class="field-group">
+            <label for="address-input" style="font-weight: 600; font-size: 0.9rem;">
+                Adres lub kliknięcie na mapie
+            </label>
+            <div class="inline-row">
+                <input type="text" id="address-input" placeholder="Kliknij na mapie lub wpisz adres w Polsce i kliknij Szukaj..." />
+                <button id="search-address-btn" type="button" class="secondary">Szukaj adresu</button>
+            </div>
+            <div class="meta-info" id="coords-display">Współrzędne: brak</div>
+        </div>
+
+        <div class="field-group">
+            <label style="font-weight: 600; font-size: 0.9rem;">
+                Identyfikator ewidencyjny działki (GUGiK ULDK)
+            </label>
+            <div id="parcel-display" class="parcel-box">Wybierz punkt na mapie lub wyszukaj adres w Polsce...</div>
+            <div class="meta-info" id="parcel-meta"></div>
+        </div>
+
+        <label class="crop-label">
+            Plon (rodzaj uprawy)
+            <input
+                id="plon"
+                type="text"
+                list="kr-crops"
+                autocomplete="off"
+                placeholder="np. Pszenica zwyczajna ozima, Rzepak ozimy, Ziemniak..."
+                required
+            >
+            <datalist id="kr-crops"></datalist>
+            <span class="hint">
+                Wybierz lub wpisz gatunek z Krajowego Rejestru roślin uprawnych (COBORU): rośliny rolnicze, warzywne lub sadownicze.
+            </span>
+        </label>
+
+        <p id="error-msg" class="error" role="alert"></p>
+
+        <div class="actions">
+            <button id="add-btn" type="button" disabled>Dodaj działkę i plon do listy</button>
+            <button id="copy-btn" type="button" class="secondary" disabled>Kopiuj ID działki i plon</button>
+        </div>
+        <div id="status"></div>
+    </div>
+
+    <div class="panel">
+        <div class="actions">
+            <button id="download-py-btn" type="button" class="success" disabled>Pobierz zapisane_adresy.py</button>
+            <button id="clear-btn" type="button" class="danger" disabled>Wyczyść listę</button>
+        </div>
+        <ul id="saved-list"></ul>
+    </div>
+
+    <script>
+        (() => {
+            const TILE_SIZE = 256;
+            const MIN_ZOOM = 2;
+            const MAX_ZOOM = 18;
+            const STORAGE_KEY = "saved_parcels_crops_v2";
+
+            const POLAND_BOUNDS = {
+                minLat: 49.0,
+                maxLat: 54.95,
+                minLng: 14.07,
+                maxLng: 24.15
+            };
+
+            // Gatunki roślin uprawnych z Krajowego Rejestru (COBORU)
+            const KR_CROPS = [
+                // Rośliny rolnicze – zbożowe
+                "Gryka zwyczajna",
+                "Jęczmień jary",
+                "Jęczmień ozimy",
+                "Kukurydza",
+                "Owies nagi",
+                "Owies zwyczajny",
+                "Proso zwyczajne",
+                "Pszenica orkisz",
+                "Pszenica twarda",
+                "Pszenica zwyczajna jara",
+                "Pszenica zwyczajna ozima",
+                "Pszenżyto jare",
+                "Pszenżyto ozime",
+                "Sorgo",
+                "Żyto jare",
+                "Żyto ozime",
+                // Rośliny rolnicze – okopowe, oleiste, włókniste i specjalne
+                "Brukiew",
+                "Burak cukrowy",
+                "Burak pastewny",
+                "Chmiel zwyczajny",
+                "Cykoria korzeniowa",
+                "Facelia błękitna",
+                "Gorczyca biała",
+                "Gorczyca sarepska",
+                "Kapusta pastewna",
+                "Kminek zwyczajny",
+                "Konopie siewne",
+                "Len zwyczajny",
+                "Lnianka siewna",
+                "Mak lekarski",
+                "Marchew pastewna",
+                "Rzepa ścierniskowa",
+                "Rzepak jary",
+                "Rzepak ozimy",
+                "Rzepik jary",
+                "Rzepik ozimy",
+                "Rzodkiew oleista",
+                "Słonecznik zwyczajny",
+                "Soja",
+                "Tytoń szlachetny",
+                "Ziemniak",
+                // Rośliny rolnicze – bobowate i trawy
+                "Bobik",
+                "Esparceta siewna",
+                "Festulolium",
+                "Groch siewny",
+                "Komonica zwyczajna",
+                "Koniczyna biała",
+                "Koniczyna białoróżowa",
+                "Koniczyna czerwona",
+                "Koniczyna krwistoczerwona",
+                "Koniczyna perska",
+                "Kostrzewa czerwona",
+                "Kostrzewa łąkowa",
+                "Kostrzewa owcza",
+                "Kostrzewa szczeciniasta",
+                "Kostrzewa trzcinowa",
+                "Kupkówka pospolita",
+                "Lucerna chmielowa",
+                "Lucerna mieszańcowa",
+                "Lucerna siewna",
+                "Łubin biały",
+                "Łubin wąskolistny",
+                "Łubin żółty",
+                "Mietlica biaława",
+                "Mietlica pospolita",
+                "Mietlica rozłogowa",
+                "Mozga trzcinowata",
+                "Nostrzyk biały",
+                "Rajgras wyniosły",
+                "Seradela uprawna",
+                "Soczewica jadalna",
+                "Stokłosa bezostna",
+                "Stokłosa obiedkowata",
+                "Tymotka łąkowa",
+                "Wiechlina błotna",
+                "Wiechlina łąkowa",
+                "Wiechlina zwyczajna",
+                "Wyczyniec łąkowy",
+                "Wyka kosmata",
+                "Wyka siewna",
+                "Życica mieszańcowa",
+                "Życica trwała",
+                "Życica wielokwiatowa",
+                // Rośliny warzywne
+                "Bakłażan (oberżyna)",
+                "Bób",
+                "Brokuł",
+                "Burak ćwikłowy",
+                "Burak liściowy",
+                "Cebula",
+                "Cebula siedmiolatka",
+                "Chrzan pospolity",
+                "Cykoria sałatowa",
+                "Czosnek pospolity",
+                "Dynia olbrzymia",
+                "Dynia zwyczajna",
+                "Fasola wielokwiatowa",
+                "Fasola zwykła",
+                "Groch siewny cukrowy",
+                "Groch siewny łuskowy",
+                "Jarmuż",
+                "Kalafior",
+                "Kalarepa",
+                "Kapusta brukselska",
+                "Kapusta głowiasta biała",
+                "Kapusta głowiasta czerwona",
+                "Kapusta pekińska",
+                "Kapusta włoska",
+                "Kawon (arbuz)",
+                "Koper ogrodowy",
+                "Kukurydza cukrowa",
+                "Marchew",
+                "Melon",
+                "Ogórek",
+                "Papryka roczna",
+                "Pasternak",
+                "Pietruszka korzeniowa",
+                "Pietruszka naciowa",
+                "Pomidor",
+                "Por",
+                "Rabarbar",
+                "Roszponka warzywna",
+                "Rzepa",
+                "Rzodkiew",
+                "Rzodkiewka",
+                "Sałata",
+                "Seler korzeniowy",
+                "Seler naciowy",
+                "Skorzonera",
+                "Szalotka",
+                "Szparag",
+                "Szpinak",
+                // Rośliny sadownicze
+                "Agrest",
+                "Aktinidia ostrolistna",
+                "Aronia czarnoowocowa",
+                "Borówka wysoka",
+                "Brzoskwinia",
+                "Czereśnia",
+                "Grusza",
+                "Jabłoń",
+                "Jagoda kamczacka",
+                "Jeżyna",
+                "Leszczyna",
+                "Malina",
+                "Morela",
+                "Orzech włoski",
+                "Pigwa",
+                "Pigwowiec",
+                "Porzeczka biała",
+                "Porzeczka czarna",
+                "Porzeczka czerwona",
+                "Poziomka",
+                "Śliwa",
+                "Truskawka",
+                "Winorośl",
+                "Wiśnia",
+                "Żurawina wielkoowocowa"
+            ];
+
+            // Popularne nazwy potoczne mapowane na oficjalne nazwy gatunków z rejestru
+            const KR_ALIASES = {
+                "arbuz": "Kawon (arbuz)",
+                "aronia": "Aronia czarnoowocowa",
+                "bakłażan": "Bakłażan (oberżyna)",
+                "boćwina": "Burak liściowy",
+                "borówka": "Borówka wysoka",
+                "chmiel": "Chmiel zwyczajny",
+                "chrzan": "Chrzan pospolity",
+                "cukinia": "Dynia zwyczajna",
+                "czosnek": "Czosnek pospolity",
+                "facelia": "Facelia błękitna",
+                "gryka": "Gryka zwyczajna",
+                "inkarnatka": "Koniczyna krwistoczerwona",
+                "kabaczek": "Dynia zwyczajna",
+                "kawon": "Kawon (arbuz)",
+                "kminek": "Kminek zwyczajny",
+                "koniczyna łąkowa": "Koniczyna czerwona",
+                "konopie": "Konopie siewne",
+                "koper": "Koper ogrodowy",
+                "len": "Len zwyczajny",
+                "mak": "Mak lekarski",
+                "oberżyna": "Bakłażan (oberżyna)",
+                "orkisz": "Pszenica orkisz",
+                "owies": "Owies zwyczajny",
+                "papryka": "Papryka roczna",
+                "patison": "Dynia zwyczajna",
+                "proso": "Proso zwyczajne",
+                "pszenica jara": "Pszenica zwyczajna jara",
+                "pszenica ozima": "Pszenica zwyczajna ozima",
+                "rydz": "Lnianka siewna",
+                "słonecznik": "Słonecznik zwyczajny",
+                "tytoń": "Tytoń szlachetny",
+                "wężymord": "Skorzonera",
+                "wyka ozima": "Wyka kosmata",
+                "żurawina": "Żurawina wielkoowocowa"
+            };
+
+            const KR_CROPS_LOOKUP = new Map();
+            for (const crop of KR_CROPS) {
+                KR_CROPS_LOOKUP.set(crop.toLocaleLowerCase("pl"), crop);
+            }
+            for (const [alias, official] of Object.entries(KR_ALIASES)) {
+                KR_CROPS_LOOKUP.set(alias.toLocaleLowerCase("pl"), official);
+            }
+
+            const PROVIDERS = {
+                carto: {
+                    attribution: "© OpenStreetMap © CARTO",
+                    url: (z, x, y) => {
+                        const sub = ["a", "b", "c", "d"][(x + y) % 4];
+                        return `https://${sub}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png`;
+                    }
+                },
+                esri_street: {
+                    attribution: "© Esri",
+                    url: (z, x, y) =>
+                        `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`
+                },
+                esri_sat: {
+                    attribution: "© Esri",
+                    url: (z, x, y) =>
+                        `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`
+                },
+                osm: {
+                    attribution: "© OpenStreetMap",
+                    url: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`
+                }
+            };
+
+            const FALLBACK_ORDER = ["carto", "esri_street", "osm"];
+
+            // Stan mapy (start: Polska / Warszawa)
+            let centerLat = 52.2297;
+            let centerLng = 21.0122;
+            let zoom = 12;
+            let currentProvider = "carto";
+            let manualProviderSelected = false;
+            let tileFailCount = 0;
+            let tileSuccessCount = 0;
+
+            let pinCoords = null;
+            let currentParcelId = null;
+            let activeLookupId = 0;
+            let savedLocations = loadFromStorage();
+            const renderedTiles = new Map();
+
+            // Elementy DOM
+            const viewport = document.getElementById("map-viewport");
+            const tileLayer = document.getElementById("tile-layer");
+            const pinEl = document.getElementById("pin");
+            const zoomInBtn = document.getElementById("zoom-in");
+            const zoomOutBtn = document.getElementById("zoom-out");
+            const providerSelect = document.getElementById("provider-select");
+            const attributionEl = document.getElementById("attribution");
+
+            const addressInput = document.getElementById("address-input");
+            const searchAddressBtn = document.getElementById("search-address-btn");
+            const coordsDisplay = document.getElementById("coords-display");
+            const parcelDisplay = document.getElementById("parcel-display");
+            const parcelMeta = document.getElementById("parcel-meta");
+
+            const plonInput = document.getElementById("plon");
+            const cropDatalist = document.getElementById("kr-crops");
+            const errorMsg = document.getElementById("error-msg");
+
+            const statusEl = document.getElementById("status");
+            const addBtn = document.getElementById("add-btn");
+            const copyBtn = document.getElementById("copy-btn");
+            const downloadPyBtn = document.getElementById("download-py-btn");
+            const clearBtn = document.getElementById("clear-btn");
+            const savedListEl = document.getElementById("saved-list");
+
+            // --- Datalist i walidacja plonu ---
+
+            function populateCropDatalist() {
+                const sorted = [...KR_CROPS].sort((a, b) => a.localeCompare(b, "pl"));
+                cropDatalist.innerHTML = "";
+                for (const crop of sorted) {
+                    const opt = document.createElement("option");
+                    opt.value = crop;
+                    cropDatalist.appendChild(opt);
+                }
+            }
+
+            function resolveKrCrop(raw) {
+                const cleaned = raw.trim().split(/\s+/).join(" ");
+                const canonical = KR_CROPS_LOOKUP.get(cleaned.toLocaleLowerCase("pl"));
+                if (!canonical) {
+                    throw new Error(
+                        "Podany plon nie znajduje się w Krajowym Rejestrze roślin uprawnych (COBORU). " +
+                        "Wybierz gatunek z listy podpowiedzi."
+                    );
+                }
+                return canonical;
+            }
+
+            plonInput.addEventListener("input", () => {
+                errorMsg.textContent = "";
+            });
+
+            // --- Matematyka projekcji Web Mercator ---
+
+            function clampLat(lat) {
+                return Math.max(-85.0511, Math.min(85.0511, lat));
+            }
+
+            function normalizeLng(lng) {
+                return ((((lng + 180) % 360) + 360) % 360) - 180;
+            }
+
+            function latLngToWorldPixel(lat, lng, z) {
+                const worldSize = TILE_SIZE * Math.pow(2, z);
+                const sinLat = Math.sin((clampLat(lat) * Math.PI) / 180);
+                const x = ((lng + 180) / 360) * worldSize;
+                const y = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * worldSize;
+                return { x, y };
+            }
+
+            function worldPixelToLatLng(x, y, z) {
+                const worldSize = TILE_SIZE * Math.pow(2, z);
+                const lng = (x / worldSize) * 360 - 180;
+                const n = Math.PI - (2 * Math.PI * y) / worldSize;
+                const lat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+                return { lat: clampLat(lat), lng: normalizeLng(lng) };
+            }
+
+            // --- Renderowanie mapy ---
+
+            function renderMap() {
+                const vw = viewport.clientWidth;
+                const vh = viewport.clientHeight;
+                if (vw === 0 || vh === 0) return;
+
+                const centerPx = latLngToWorldPixel(centerLat, centerLng, zoom);
+                const topLeftX = centerPx.x - vw / 2;
+                const topLeftY = centerPx.y - vh / 2;
+
+                const minTileX = Math.floor(topLeftX / TILE_SIZE);
+                const maxTileX = Math.floor((topLeftX + vw) / TILE_SIZE);
+                const minTileY = Math.floor(topLeftY / TILE_SIZE);
+                const maxTileY = Math.floor((topLeftY + vh) / TILE_SIZE);
+                const numTiles = Math.pow(2, zoom);
+
+                const activeKeys = new Set();
+                const provider = PROVIDERS[currentProvider];
+                attributionEl.textContent = provider.attribution;
+
+                for (let tx = minTileX; tx <= maxTileX; tx++) {
+                    for (let ty = minTileY; ty <= maxTileY; ty++) {
+                        if (ty < 0 || ty >= numTiles) continue;
+
+                        const wrappedX = ((tx % numTiles) + numTiles) % numTiles;
+                        const key = `${currentProvider}_${zoom}_${tx}_${ty}`;
+                        activeKeys.add(key);
+
+                        let img = renderedTiles.get(key);
+                        if (!img) {
+                            img = document.createElement("img");
+                            img.className = "map-tile";
+                            img.draggable = false;
+                            img.referrerPolicy = "no-referrer-when-downgrade";
+
+                            img.onload = () => { tileSuccessCount++; };
+                            img.onerror = () => { handleTileError(); };
+
+                            img.src = provider.url(zoom, wrappedX, ty);
+                            tileLayer.appendChild(img);
+                            renderedTiles.set(key, img);
+                        }
+
+                        const left = Math.round(tx * TILE_SIZE - topLeftX);
+                        const top = Math.round(ty * TILE_SIZE - topLeftY);
+                        img.style.transform = `translate(${left}px, ${top}px)`;
+                    }
+                }
+
+                for (const [key, img] of renderedTiles.entries()) {
+                    if (!activeKeys.has(key)) {
+                        img.remove();
+                        renderedTiles.delete(key);
+                    }
+                }
+
+                if (pinCoords) {
+                    const pinPx = latLngToWorldPixel(pinCoords.lat, pinCoords.lng, zoom);
+                    pinEl.style.display = "block";
+                    pinEl.style.transform = `translate(${pinPx.x - topLeftX}px, ${pinPx.y - topLeftY}px)`;
+                } else {
+                    pinEl.style.display = "none";
+                }
+            }
+
+            function handleTileError() {
+                if (manualProviderSelected) return;
+                tileFailCount++;
+                if (tileSuccessCount === 0 && tileFailCount >= 4) {
+                    const idx = FALLBACK_ORDER.indexOf(currentProvider);
+                    if (idx !== -1 && idx + 1 < FALLBACK_ORDER.length) {
+                        currentProvider = FALLBACK_ORDER[idx + 1];
+                        providerSelect.value = currentProvider;
+                        tileFailCount = 0;
+                        clearTiles();
+                        renderMap();
+                    } else {
+                        setStatus("Nie udało się wczytać kafelków mapy — sprawdź połączenie z internetem.", "#dc2626");
+                    }
+                }
+            }
+
+            function clearTiles() {
+                for (const img of renderedTiles.values()) img.remove();
+                renderedTiles.clear();
+            }
+
+            // --- Interakcja z mapą ---
+
+            let isDragging = false;
+            let movedEnough = false;
+            let dragStartX = 0;
+            let dragStartY = 0;
+            let dragStartCenterPx = null;
+
+            viewport.addEventListener("pointerdown", (e) => {
+                if (e.target.closest(".map-controls") || e.target.closest(".layer-switcher")) return;
+                isDragging = true;
+                movedEnough = false;
+                dragStartX = e.clientX;
+                dragStartY = e.clientY;
+                dragStartCenterPx = latLngToWorldPixel(centerLat, centerLng, zoom);
+                viewport.classList.add("dragging");
+                viewport.setPointerCapture(e.pointerId);
+            });
+
+            viewport.addEventListener("pointermove", (e) => {
+                if (!isDragging) return;
+                const dx = e.clientX - dragStartX;
+                const dy = e.clientY - dragStartY;
+
+                if (Math.hypot(dx, dy) > 5) movedEnough = true;
+
+                if (movedEnough) {
+                    const nextCenter = worldPixelToLatLng(
+                        dragStartCenterPx.x - dx,
+                        dragStartCenterPx.y - dy,
+                        zoom
+                    );
+                    centerLat = nextCenter.lat;
+                    centerLng = nextCenter.lng;
+                    renderMap();
+                }
+            });
+
+            viewport.addEventListener("pointerup", (e) => {
+                if (!isDragging) return;
+                isDragging = false;
+                viewport.classList.remove("dragging");
+
+                if (!movedEnough) {
+                    const rect = viewport.getBoundingClientRect();
+                    const clickX = e.clientX - rect.left;
+                    const clickY = e.clientY - rect.top;
+
+                    const centerPx = latLngToWorldPixel(centerLat, centerLng, zoom);
+                    const worldX = centerPx.x - rect.width / 2 + clickX;
+                    const worldY = centerPx.y - rect.height / 2 + clickY;
+
+                    const clicked = worldPixelToLatLng(worldX, worldY, zoom);
+                    selectLocation(clicked.lat, clicked.lng, false);
+                }
+            });
+
+            viewport.addEventListener("pointercancel", () => {
+                isDragging = false;
+                viewport.classList.remove("dragging");
+            });
+
+            function setZoom(newZoom, focusX, focusY) {
+                const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, newZoom));
+                if (clamped === zoom) return;
+
+                const vw = viewport.clientWidth;
+                const vh = viewport.clientHeight;
+                const fx = focusX !== undefined ? focusX : vw / 2;
+                const fy = focusY !== undefined ? focusY : vh / 2;
+
+                const oldCenterPx = latLngToWorldPixel(centerLat, centerLng, zoom);
+                const focusWorldX = oldCenterPx.x - vw / 2 + fx;
+                const focusWorldY = oldCenterPx.y - vh / 2 + fy;
+
+                const scaleRatio = Math.pow(2, clamped - zoom);
+                const newCenterWorldX = focusWorldX * scaleRatio - fx + vw / 2;
+                const newCenterWorldY = focusWorldY * scaleRatio - fy + vh / 2;
+
+                zoom = clamped;
+                const updated = worldPixelToLatLng(newCenterWorldX, newCenterWorldY, zoom);
+                centerLat = updated.lat;
+                centerLng = updated.lng;
+                renderMap();
+            }
+
+            let lastWheelTime = 0;
+            viewport.addEventListener("wheel", (e) => {
+                e.preventDefault();
+                const now = Date.now();
+                if (now - lastWheelTime < 120) return;
+                lastWheelTime = now;
+
+                const rect = viewport.getBoundingClientRect();
+                setZoom(zoom + (e.deltaY < 0 ? 1 : -1), e.clientX - rect.left, e.clientY - rect.top);
+            }, { passive: false });
+
+            zoomInBtn.addEventListener("click", () => setZoom(zoom + 1));
+            zoomOutBtn.addEventListener("click", () => setZoom(zoom - 1));
+
+            providerSelect.addEventListener("change", () => {
+                manualProviderSelected = true;
+                currentProvider = providerSelect.value;
+                tileFailCount = 0;
+                tileSuccessCount = 0;
+                clearTiles();
+                renderMap();
+            });
+
+            window.addEventListener("resize", renderMap);
+
+            // --- Wyszukiwanie wpisanego adresu ---
+
+            async function searchAddress() {
+                const query = addressInput.value.trim();
+                if (!query) return;
+
+                setStatus("");
+                errorMsg.textContent = "";
+                setParcelState("neutral", "Wyszukiwanie adresu i identyfikatora działki...");
+                parcelMeta.textContent = "";
+                currentParcelId = null;
+                updateButtonsState();
+
+                try {
+                    const res = await fetch(
+                        `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=1`
+                    );
+                    if (!res.ok) throw new Error("HTTP " + res.status);
+
+                    const data = await res.json();
+                    const feature = data.features && data.features[0];
+                    if (!feature || !feature.geometry) {
+                        setParcelState("error", "ERROR: Nie znaleziono podanego adresu.");
+                        return;
+                    }
+
+                    const [lng, lat] = feature.geometry.coordinates;
+                    centerLat = lat;
+                    centerLng = lng;
+                    if (zoom < 15) zoom = 15;
+                    selectLocation(lat, lng, true, feature.properties);
+                } catch (err) {
+                    setParcelState("error", "ERROR: Błąd wyszukiwania adresu (" + err.message + ").");
+                }
+            }
+
+            searchAddressBtn.addEventListener("click", searchAddress);
+            addressInput.addEventListener("keydown", (e) => {
+                if (e.key === "Enter") {
+                    e.preventDefault();
+                    searchAddress();
+                }
+            });
+
+            // --- Geokodowanie + pobieranie ID działki ewidencyjnej (ULDK GUGiK) ---
+
+            function isWithinPolandBounds(lat, lng) {
+                return (
+                    lat >= POLAND_BOUNDS.minLat &&
+                    lat <= POLAND_BOUNDS.maxLat &&
+                    lng >= POLAND_BOUNDS.minLng &&
+                    lng <= POLAND_BOUNDS.maxLng
+                );
+            }
+
+            function formatPhotonAddress(props) {
+                const parts = [];
+                const streetLine = [props.street, props.housenumber].filter(Boolean).join(" ");
+                if (props.name && props.name !== props.street && props.name !== props.city) {
+                    parts.push(props.name);
+                }
+                if (streetLine) parts.push(streetLine);
+                const cityLine = [props.postcode, props.city || props.town || props.village || props.county]
+                    .filter(Boolean)
+                    .join(" ");
+                if (cityLine) parts.push(cityLine);
+                if (props.country) parts.push(props.country);
+                return parts.join(", ");
+            }
+
+            async function reverseGeocode(lat, lng) {
+                try {
+                    const res = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lng}`);
+                    if (res.ok) {
+                        const data = await res.json();
+                        const props = data.features && data.features[0] && data.features[0].properties;
+                        if (props) {
+                            return {
+                                address: formatPhotonAddress(props) || `${lat}, ${lng}`,
+                                countryCode: (props.countrycode || "").toUpperCase()
+                            };
+                        }
+                    }
+                } catch (_) {}
+
+                try {
+                    const res = await fetch(
+                        `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=pl`
+                    );
+                    if (res.ok) {
+                        const data = await res.json();
+                        const addr = [data.locality || data.city, data.principalSubdivision, data.countryName]
+                            .filter(Boolean)
+                            .join(", ");
+                        return {
+                            address: addr || `${lat}, ${lng}`,
+                            countryCode: (data.countryCode || "").toUpperCase()
+                        };
+                    }
+                } catch (_) {}
+
+                return { address: `${lat}, ${lng}`, countryCode: "" };
+            }
+
+            async function fetchParcelFromULDK(lat, lng) {
+                const url =
+                    `https://uldk.gugik.gov.pl/?request=GetParcelByXY` +
+                    `&xy=${lng},${lat},4326` +
+                    `&result=id,voivodeship,county,commune,region,parcel`;
+
+                const res = await fetch(url);
+                if (!res.ok) {
+                    throw new Error("HTTP " + res.status);
+                }
+
+                const text = (await res.text()).trim();
+                const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+
+                if (lines.length >= 2 && lines[0].startsWith("0")) {
+                    const [id, voivodeship, county, commune, region, parcel] = lines[1].split("|");
+                    if (id) {
+                        return {
+                            found: true,
+                            id,
+                            voivodeship: voivodeship || "",
+                            county: county || "",
+                            commune: commune || "",
+                            region: region || "",
+                            parcel: parcel || ""
+                        };
+                    }
+                }
+
+                return { found: false, raw: text };
+            }
+
+            async function selectLocation(lat, lng, fromSearch, presetProps = null) {
+                const lookupId = ++activeLookupId;
+                const latFixed = Number(lat.toFixed(6));
+                const lngFixed = Number(lng.toFixed(6));
+
+                pinCoords = { lat: latFixed, lng: lngFixed };
+                currentParcelId = null;
+                renderMap();
+
+                coordsDisplay.textContent = `Współrzędne: ${latFixed}, ${lngFixed}`;
+                setStatus("");
+                errorMsg.textContent = "";
+                parcelMeta.textContent = "";
+                updateButtonsState();
+
+                if (!fromSearch) {
+                    addressInput.value = "Pobieranie adresu...";
+                } else if (presetProps) {
+                    const formatted = formatPhotonAddress(presetProps);
+                    if (formatted) addressInput.value = formatted;
+                }
+
+                if (!isWithinPolandBounds(latFixed, lngFixed)) {
+                    setParcelState("error", "ERROR: Wybrana lokalizacja znajduje się poza granicami Polski.");
+                    if (!fromSearch) {
+                        const geo = await reverseGeocode(latFixed, lngFixed);
+                        if (lookupId === activeLookupId) {
+                            addressInput.value = geo.address;
+                        }
+                    }
+                    return;
+                }
+
+                setParcelState("neutral", "Pobieranie identyfikatora działki z GUGiK (ULDK)...");
+
+                const geoPromise = fromSearch && presetProps
+                    ? Promise.resolve({
+                          address: formatPhotonAddress(presetProps) || addressInput.value,
+                          countryCode: (presetProps.countrycode || "").toUpperCase()
+                      })
+                    : reverseGeocode(latFixed, lngFixed);
+
+                const uldkPromise = fetchParcelFromULDK(latFixed, lngFixed).catch((err) => ({
+                    error: err.message
+                }));
+
+                const [geo, uldk] = await Promise.all([geoPromise, uldkPromise]);
+                if (lookupId !== activeLookupId) return;
+
+                if (!fromSearch) {
+                    addressInput.value = geo.address;
+                }
+
+                if (geo.countryCode && geo.countryCode !== "PL") {
+                    currentParcelId = null;
+                    setParcelState(
+                        "error",
+                        `ERROR: Wybrana lokalizacja znajduje się poza Polską (kraj: ${geo.countryCode}).`
+                    );
+                    updateButtonsState();
+                    return;
+                }
+
+                if (uldk.error) {
+                    currentParcelId = null;
+                    setParcelState(
+                        "error",
+                        `ERROR: Błąd połączenia z usługą działek GUGiK ULDK (${uldk.error}).`
+                    );
+                    updateButtonsState();
+                    return;
+                }
+
+                if (!uldk.found) {
+                    currentParcelId = null;
+                    setParcelState(
+                        "error",
+                        "ERROR: Lokalizacja poza Polską lub brak działki ewidencyjnej w bazie GUGiK (ULDK)."
+                    );
+                    updateButtonsState();
+                    return;
+                }
+
+                currentParcelId = uldk.id;
+                setParcelState("ok", `ID działki: ${uldk.id}`);
+                const metaParts = [
+                    uldk.voivodeship && `woj. ${uldk.voivodeship}`,
+                    uldk.county && `pow. ${uldk.county}`,
+                    uldk.commune && `gm. ${uldk.commune}`,
+                    uldk.region && `obręb ${uldk.region}`,
+                    uldk.parcel && `dz. nr ${uldk.parcel}`
+                ].filter(Boolean);
+                parcelMeta.textContent = metaParts.join(" | ");
+                updateButtonsState();
+            }
+
+            function setParcelState(type, text) {
+                parcelDisplay.className = "parcel-box" + (type === "ok" ? " ok" : type === "error" ? " error-box" : "");
+                parcelDisplay.textContent = text;
+            }
+
+            // --- Zapis, lista i eksport do .py ---
+
+            function pySingleQuoted(value) {
+                const escaped = String(value)
+                    .replace(/\\/g, "\\\\")
+                    .replace(/'/g, "\\'")
+                    .replace(/\r/g, "\\r")
+                    .replace(/\n/g, "\\n");
+                return `'${escaped}'`;
+            }
+
+            function updateButtonsState() {
+                const hasParcel = Boolean(currentParcelId);
+                addBtn.disabled = !hasParcel;
+                copyBtn.disabled = !hasParcel;
+            }
+
+            function getValidatedCrop() {
+                errorMsg.textContent = "";
+                try {
+                    return resolveKrCrop(plonInput.value);
+                } catch (err) {
+                    errorMsg.textContent = err.message;
+                    plonInput.focus();
+                    return null;
+                }
+            }
+
+            addBtn.addEventListener("click", () => {
+                if (!currentParcelId) return;
+                const crop = getValidatedCrop();
+                if (!crop) return;
+
+                const entry = {
+                    parcel_id: currentParcelId,
+                    crop: crop,
+                    address: addressInput.value.trim(),
+                    lat: pinCoords ? pinCoords.lat : null,
+                    lng: pinCoords ? pinCoords.lng : null
+                };
+
+                savedLocations.push(entry);
+                saveToStorage();
+                renderList();
+                plonInput.value = "";
+                setStatus(`Dodano: ${entry.parcel_id} | ${entry.crop}`, "#0f766e");
+            });
+
+            copyBtn.addEventListener("click", async () => {
+                if (!currentParcelId) return;
+                const crop = getValidatedCrop();
+                if (!crop) return;
+
+                const line = `Address(idx=${pySingleQuoted(currentParcelId)}, plon=${pySingleQuoted(crop)})`;
+                try {
+                    await navigator.clipboard.writeText(line);
+                    setStatus("Skopiowano do schowka: " + line, "#0f766e");
+                } catch {
+                    setStatus("Nie udało się skopiować automatycznie.", "#dc2626");
+                }
+            });
+
+            downloadPyBtn.addEventListener("click", () => {
+                const lines = savedLocations.map((item) => {
+                    const idx = pySingleQuoted(item.parcel_id);
+                    const plon = pySingleQuoted(item.crop);
+                    return `    Address(idx=${idx}, plon=${plon}),`;
+                });
+
+                const content = [
+                    "from dataclasses import dataclass",
+                    "",
+                    "",
+                    "@dataclass",
+                    "class Address:",
+                    "    idx: str",
+                    "    plon: str",
+                    "",
+                    "",
+                    "saved_addresses: list[Address] = [",
+                    ...lines,
+                    "]",
+                    "",
+                    "",
+                    'if __name__ == "__main__":',
+                    "    for address in saved_addresses:",
+                    "        print(address)",
+                    ""
+                ].join("\n");
+
+                triggerDownload("zapisane_adresy.py", content, "text/x-python;charset=utf-8");
+            });
+
+            clearBtn.addEventListener("click", () => {
+                savedLocations = [];
+                saveToStorage();
+                renderList();
+                setStatus("Wyczyszczono listę.", "#64748b");
+            });
+
+            function renderList() {
+                const hasItems = savedLocations.length > 0;
+                downloadPyBtn.disabled = !hasItems;
+                clearBtn.disabled = !hasItems;
+
+                savedListEl.innerHTML = "";
+                if (!hasItems) {
+                    savedListEl.innerHTML =
+                        '<li class="empty-note">Brak zapisanych wpisów. Wybierz punkt w Polsce, wpisz lub wybierz plon i kliknij „Dodaj działkę i plon do listy”.</li>';
+                    return;
+                }
+
+                savedLocations.forEach((item, index) => {
+                    const li = document.createElement("li");
+
+                    const text = document.createElement("span");
+                    const idxSpan = document.createTextNode(`${index + 1}. `);
+                    const parcelBadge = document.createElement("span");
+                    parcelBadge.className = "badge";
+                    parcelBadge.textContent = item.parcel_id;
+
+                    const cropBadge = document.createElement("span");
+                    cropBadge.className = "badge crop";
+                    cropBadge.textContent = item.crop;
+
+                    const addrText = document.createTextNode(item.address ? ` — ${item.address}` : "");
+
+                    text.appendChild(idxSpan);
+                    text.appendChild(parcelBadge);
+                    text.appendChild(cropBadge);
+                    text.appendChild(addrText);
+
+                    const removeBtn = document.createElement("button");
+                    removeBtn.type = "button";
+                    removeBtn.textContent = "Usuń";
+                    removeBtn.className = "danger";
+                    removeBtn.addEventListener("click", () => {
+                        savedLocations.splice(index, 1);
+                        saveToStorage();
+                        renderList();
+                    });
+
+                    li.appendChild(text);
+                    li.appendChild(removeBtn);
+                    savedListEl.appendChild(li);
+                });
+            }
+
+            function triggerDownload(filename, content, mimeType) {
+                const blob = new Blob([content], { type: mimeType });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+            }
+
+            function setStatus(message, color = "#222") {
+                statusEl.style.color = color;
+                statusEl.textContent = message;
+            }
+
+            function saveToStorage() {
+                try {
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify(savedLocations));
+                } catch (_) {}
+            }
+
+            function loadFromStorage() {
+                try {
+                    const raw = localStorage.getItem(STORAGE_KEY);
+                    return raw ? JSON.parse(raw) : [];
+                } catch (_) {
+                    return [];
+                }
+            }
+
+            // Start aplikacji
+            populateCropDatalist();
+            renderList();
+            renderMap();
+        })();
+    </script>
+
+</body>
+</html>
