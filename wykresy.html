@@ -79,10 +79,142 @@
         .data-table td:last-child { text-align: right; font-weight: 600; color: #0f172a; }
         @media print { .param-form, .back-link { display: none !important; } }
     </style>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&display=swap">
+    <style id="motyw">
+        /* ===== Motyw „Pole i woda” – wspólny dla wszystkich stron ===== */
+        :root {
+            --run: #2E6B3A;          /* zieleń łanu – przyciski, nagłówki */
+            --run-ciemna: #1F4D29;
+            --tekst: #1E2A1C;        /* ciemna ziemia – tekst */
+            --laka: #EDF3E6;         /* jasna łąka – tła pól */
+            --tlo: #F6F8F3;          /* tło strony */
+            --linia: #D5DFCB;        /* obramowania */
+            --woda: #1C6DA8;         /* woda – akcent, fokus, linki */
+            --klos: #C98E0A;         /* kłos – daty, ostrzeżenia */
+            --rdza: #B3261E;         /* błędy, usuwanie */
+            --szary: #5B6757;
+        }
+        html { -webkit-text-size-adjust: 100%; }
+        body {
+            font-family: "Atkinson Hyperlegible", system-ui, sans-serif !important;
+            background: var(--tlo) !important;
+            color: var(--tekst) !important;
+            font-size: 17px;
+            line-height: 1.5;
+        }
+        /* Pasek z nazwą: bruzdy pola + linia wody */
+        .masthead {
+            background-color: var(--run);
+            background-image: repeating-linear-gradient(115deg,
+                rgba(255,255,255,0.07) 0 14px, rgba(255,255,255,0) 14px 34px);
+            color: #fff;
+            border-bottom: 5px solid var(--woda);
+        }
+        .masthead-inner { max-width: 920px; margin: 0 auto; padding: 18px 20px 20px; }
+        .masthead-name { margin: 0; font-size: 1.55rem; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; }
+        .masthead-sub { margin: 4px 0 0; font-size: 1rem; color: #DCEBD6; max-width: 60ch; }
+        .masthead a { color: #fff; }
+
+        h1, h2, h3 { color: var(--tekst); }
+        h1 { font-size: 1.6rem; line-height: 1.2; }
+
+        /* Pola formularzy – duże, czytelne, wygodne na telefonie */
+        input[type=text], input[type=date], input:not([type]), select {
+            min-height: 48px;
+            font-size: 1.05rem !important;
+            font-family: inherit;
+            color: var(--tekst);
+            background: #fff;
+            border: 2px solid var(--linia) !important;
+            border-radius: 10px !important;
+            padding: 0.55rem 0.75rem !important;
+        }
+        input:focus, select:focus, button:focus-visible, a:focus-visible {
+            outline: 3px solid var(--woda) !important;
+            outline-offset: 2px;
+            border-color: var(--woda) !important;
+        }
+        input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--run); }
+
+        /* Przyciski */
+        button, .map-btn, .analyze-link, .print-btn {
+            font-family: inherit !important;
+            font-weight: 700 !important;
+            border-radius: 10px !important;
+            min-height: 44px;
+            transition: background-color 0.15s ease;
+        }
+        button { background: var(--run) !important; color: #fff !important; border: none; }
+        button:hover:not(:disabled) { background: var(--run-ciemna) !important; }
+        button:disabled { background: #A9B5A3 !important; color: #fff !important; }
+        button.secondary, .secondary {
+            background: #fff !important; color: var(--run) !important;
+            border: 2px solid var(--run) !important;
+        }
+        button.secondary:hover:not(:disabled) { background: var(--laka) !important; }
+        button.danger, #saved-list button.danger, #clear-btn {
+            background: #fff !important; color: var(--rdza) !important;
+            border: 2px solid #E6B8B4 !important;
+        }
+        button.danger:hover:not(:disabled), #clear-btn:hover:not(:disabled) { background: #FBEDEC !important; }
+        .analyze-link {
+            display: inline-flex !important; align-items: center; justify-content: center;
+            background: var(--woda) !important; color: #fff !important; text-decoration: none;
+            padding: 0.5rem 1rem !important; font-size: 0.95rem !important;
+        }
+        .analyze-link:hover { background: #155787 !important; }
+
+        .hint, .meta-info { color: var(--szary) !important; }
+        .error, .blad { color: var(--rdza) !important; font-weight: 700; }
+
+        @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+        @media print { .masthead { display: none !important; } }
+
+        nav { background: #fff !important; border-right: 1px solid var(--linia) !important; }
+        .nav-brand {
+            margin: -24px -24px 18px; padding: 18px 24px 16px; color: #fff; font-weight: 700; font-size: 1.1rem; line-height: 1.25;
+            background-color: var(--run);
+            background-image: repeating-linear-gradient(115deg, rgba(255,255,255,0.07) 0 14px, rgba(255,255,255,0) 14px 34px);
+            border-bottom: 5px solid var(--woda);
+        }
+        nav h3 { color: var(--szary) !important; font-size: 0.95rem !important; }
+        nav a { color: var(--tekst) !important; font-size: 0.98rem !important; }
+        nav a:hover { color: var(--woda) !important; }
+        .back-link { color: var(--run) !important; }
+        .print-btn { background: var(--run) !important; padding: 12px 14px !important; }
+        .secondary-btn { background: #fff !important; color: var(--run) !important; border: 2px solid var(--run) !important; }
+        .secondary-btn:hover { background: var(--laka) !important; }
+        .param-form label { color: var(--tekst) !important; font-size: 0.95rem; }
+        main h1 { font-size: 1.85rem !important; }
+        .meta-line { color: var(--szary) !important; font-size: 1rem !important; }
+        .badge-status { background: #FBEDEC !important; color: var(--rdza) !important; font-size: 0.9rem !important; padding: 5px 12px !important; }
+        .badge-status.mid { background: #FBF0D4 !important; color: #7A5807 !important; }
+        .badge-status.low { background: var(--laka) !important; color: var(--run-ciemna) !important; }
+        .badge-status.none { background: #E9ECE6 !important; color: var(--szary) !important; }
+        .report-card, .state-box { border: 1px solid var(--linia); border-radius: 16px !important; box-shadow: none !important; }
+        .report-card h2 { color: var(--run-ciemna) !important; font-size: 1.35rem !important; }
+        .report-card h3 { color: var(--tekst) !important; }
+        .subtitle, .axes-info { color: var(--szary) !important; }
+        .kpi-box { background: var(--laka) !important; border: none !important; border-radius: 12px !important; }
+        .kpi-label { text-transform: none !important; letter-spacing: 0 !important; font-size: 0.9rem !important; color: var(--szary) !important; }
+        .kpi-val { font-size: 1.2rem !important; }
+        .advice { border-left-width: 5px !important; border-radius: 10px !important; border-color: var(--woda) !important; background: #EAF2F9 !important; }
+        .advice-warning { border-color: var(--klos) !important; background: #FBF3DF !important; }
+        .advice-success { border-color: var(--run) !important; background: var(--laka) !important; }
+        .advice-danger { border-color: var(--rdza) !important; background: #FBEDEC !important; }
+        .advice p { font-size: 1rem !important; }
+        .data-table td { border-bottom-color: var(--linia) !important; padding: 8px !important; }
+        .state-box.error { border-left: 6px solid var(--rdza) !important; }
+        .state-box a { color: var(--run); font-weight: 700; }
+        @media print { .nav-brand { display: none !important; } }
+    </style>
 </head>
 <body>
     <nav>
         <div>
+            <div class="nav-brand">Asystent wody na działce</div>
             <a href="/" class="back-link">← Wróć do listy działek</a>
             <h3>Spis treści</h3>
             <ul>

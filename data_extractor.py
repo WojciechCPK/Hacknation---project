@@ -1,8 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from typing import Tuple, Dict, Any, Optional, Union, List
-import json
-import math
 import os
 import re
 import sqlite3
@@ -12,7 +10,6 @@ import requests
 from pyproj import Transformer
 from shapely import wkt
 from shapely.ops import transform
-from pyproj import Transformer
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape as xml_escape
 from shapely.geometry import Polygon, MultiPolygon, Point
