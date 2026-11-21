@@ -32,6 +32,7 @@
         .export-btn:hover:not(:disabled) { background: #15803d; }
         .card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 0.75rem 1rem; margin-bottom: 0.75rem; }
         .card .crop-line { margin-top: 0.25rem; color: #0f766e; font-weight: 500; }
+        .card .date-line { margin-top: 0.2rem; color: #475569; font-size: 0.9rem; }
         .card code { display: block; margin-top: 0.5rem; font-size: 0.8rem; color: #475569; word-break: break-all; }
     </style>
 </head>
@@ -49,7 +50,7 @@
             >
             <span class="hint">
                 Wpisuj same cyfry — znaki <strong>_</strong> i <strong>.</strong> dodadzą się same.<br>
-                Dla arkusza mapy wpisz <strong>AR</strong> + numer i naciśnij <strong>Spację</strong> przed numerem działki (np. <em>02640110001ar1 12/3</em>).
+                Dla arkusza mapy wpisz <strong>ar</strong> + numer i naciśnij <strong>Spację</strong> przed numerem działki (np. <em>02640110001ar112 3</em>).
             </span>
         </label>
 
@@ -66,6 +67,18 @@
             <datalist id="kr-crops"></datalist>
             <span class="hint">
                 Wybierz lub wpisz gatunek z Krajowego Rejestru roślin uprawnych (COBORU): rośliny rolnicze, warzywne lub sadownicze.
+            </span>
+        </label>
+
+        <label>
+            Data
+            <input
+                id="data"
+                type="date"
+                required
+            >
+            <span class="hint">
+                Wybierz lub wpisz datę (format DD-MM-RRRR).
             </span>
         </label>
 
@@ -86,14 +99,17 @@
     </div>
 
     <script type="py">
+import asyncio
 from dataclasses import dataclass
+from datetime import date
 from html import escape
 import json
 import re
 from pyodide.ffi import create_once_callable, create_proxy, to_js
+from pyodide.http import pyfetch
 from pyscript import document, when, window
 
-STORAGE_KEY = "dzialki_sesja"  # sessionStorage: wspólne z indexadv.html, tylko dla tej karty przeglądarki
+API_ADRESY = "/api/adresy"  # wspólny plik z listą na serwerze (też dla indexadv.html)
 SEPARATORS = {"_", ".", " "}
 
 # Format identyfikatora działki ewidencyjnej wg rozporządzenia ws. EGiB:
@@ -403,6 +419,7 @@ def position_after_non_separators(text: str, count: int) -> int:
 class Address:
     idx: str
     plon: str
+    data: str
 
     def __post_init__(self) -> None:
         self.idx = self.idx.strip()
@@ -413,6 +430,15 @@ class Address:
                 "(np. 141201_1.0001.123/4)."
             )
         self.plon = resolve_kr_crop(self.plon)
+        self.data = self.data.strip()
+        if not self.data:
+            raise ValueError("Podaj datę.")
+        try:
+            date.fromisoformat(self.data)
+        except ValueError as err:
+            raise ValueError(
+                "Niepoprawny format daty. Wymagany format to RRRR-MM-DD."
+            ) from err
 
 
 def populate_crop_datalist() -> None:
@@ -422,32 +448,48 @@ def populate_crop_datalist() -> None:
     )
 
 
-# Lista jako słowniki: {"idx", "plon", "adres", "lat", "lng"} - ten sam format co na stronie z mapą.
-# sessionStorage: dane widzi tylko bieżąca karta przeglądarki i znikają po jej zamknięciu.
+# Lista jako surowe słowniki z serwera: {"idx", "plon", "data", "adres", "lat", "lng"}.
+# Nie odrzucamy wpisów dodanych na mapie - przy zapisie wysyłamy całą listę z powrotem.
 saved_addresses: list[dict] = []
+loaded = False
 
 
 def set_error(text: str) -> None:
     document.getElementById("error-msg").textContent = text
 
 
-def load_from_session() -> None:
-    """Wczytuje listę z pamięci sesji (przy starcie i po powrocie strzałką wstecz)."""
-    global saved_addresses
+async def reload_from_server() -> None:
+    """Pobiera aktualną listę z serwera (przy starcie i po powrocie strzałką wstecz)."""
+    global saved_addresses, loaded
     try:
-        raw = window.sessionStorage.getItem(STORAGE_KEY)
-        data = json.loads(raw) if raw else []
+        resp = await pyfetch(API_ADRESY, cache="no-store")
+        if not resp.ok:
+            raise RuntimeError(resp.status)
+        data = await resp.json()
         saved_addresses = [d for d in data if isinstance(d, dict)]
+        loaded = True
+        submit_btn.disabled = False
+        submit_btn.textContent = "Zapisz adres"
     except Exception:
-        saved_addresses = []
+        set_error("Nie udało się wczytać zapisanych działek z serwera.")
     render_addresses()
 
 
-def save_to_session() -> None:
+async def save_to_server() -> bool:
+    """Wysyła całą listę na serwer; zwraca True, jeśli się udało."""
     try:
-        window.sessionStorage.setItem(STORAGE_KEY, json.dumps(saved_addresses))
+        resp = await pyfetch(
+            API_ADRESY,
+            method="PUT",
+            headers={"Content-Type": "application/json"},
+            body=json.dumps(saved_addresses),
+        )
+        if not resp.ok:
+            raise RuntimeError(resp.status)
+        return True
     except Exception:
-        set_error("Nie udało się zapisać listy w przeglądarce.")
+        set_error("Nie udało się zapisać na serwerze – spróbuj ponownie.")
+        return False
 
 
 def build_python_export() -> str:
@@ -459,12 +501,15 @@ def build_python_export() -> str:
         "class Address:",
         "    idx: str",
         "    plon: str",
+        "    data: str",
         "",
         "",
         "saved_addresses: list[Address] = [",
     ]
     for addr in saved_addresses:
-        lines.append(f"    Address(idx={addr.get('idx', '')!r}, plon={addr.get('plon', '')!r}),")
+        lines.append(
+            f"    Address(idx={addr.get('idx', '')!r}, plon={addr.get('plon', '')!r}, data={addr.get('data', '')!r}),"
+        )
     lines.extend(
         [
             "]",
@@ -494,6 +539,7 @@ def render_addresses() -> None:
         f'<div class="card">'
         f"<strong>{escape(str(addr.get('idx', '')))}</strong>"
         f'<div class="crop-line">Plon: {escape(str(addr.get("plon", "")))}</div>'
+        + (f'<div class="date-line">Data: {escape(str(addr["data"]))}</div>' if addr.get("data") else "")
         + (f"<code>{escape(str(addr['adres']))}</code>" if addr.get("adres") else "")
         + "</div>"
         for addr in saved_addresses
@@ -526,27 +572,49 @@ def handle_plon_input(event) -> None:
     document.getElementById("error-msg").textContent = ""
 
 
+@when("input", "#data")
+def handle_data_input(event) -> None:
+    document.getElementById("error-msg").textContent = ""
+
+
 @when("submit", "#address-form")
-def handle_submit(event) -> None:
+async def handle_submit(event) -> None:
     event.preventDefault()
     error_el = document.getElementById("error-msg")
     error_el.textContent = ""
 
     idx_el = document.getElementById("idx")
     plon_el = document.getElementById("plon")
+    data_el = document.getElementById("data")
 
     formatted_idx = format_parcel_id(idx_el.value)
     idx_el.value = formatted_idx
 
     try:
-        address = Address(idx=formatted_idx, plon=plon_el.value)
+        address = Address(idx=formatted_idx, plon=plon_el.value, data=data_el.value)
     except ValueError as err:
         error_el.textContent = str(err)
         return
-    saved_addresses.append({"idx": address.idx, "plon": address.plon, "adres": "", "lat": None, "lng": None})
-    save_to_session()
+    if not loaded:
+        error_el.textContent = "Lista jeszcze się wczytuje – spróbuj za chwilę."
+        return
+
+    saved_addresses.append(
+        {
+            "idx": address.idx,
+            "plon": address.plon,
+            "data": address.data,
+            "adres": "",
+            "lat": None,
+            "lng": None,
+        }
+    )
     render_addresses()
-    document.getElementById("address-form").reset()
+    if await save_to_server():
+        document.getElementById("address-form").reset()
+    else:
+        saved_addresses.pop()
+        render_addresses()
 
 
 @when("click", "#export-py-btn")
@@ -576,10 +644,15 @@ def handle_export_py(event) -> None:
 
 
 @when("click", "#clear-btn")
-def handle_clear(event) -> None:
+async def handle_clear(event) -> None:
+    if not loaded:
+        return
+    backup = list(saved_addresses)
     saved_addresses.clear()
-    save_to_session()
     render_addresses()
+    if not await save_to_server():
+        saved_addresses.extend(backup)
+        render_addresses()
 
 
 # Inicjalizacja listy gatunków i odblokowanie formularza po załadowaniu Pyodide
@@ -589,18 +662,17 @@ if idx_input.value:
     idx_input.value = format_parcel_id(idx_input.value)
 
 submit_btn = document.getElementById("submit-btn")
-submit_btn.disabled = False
-submit_btn.textContent = "Zapisz adres"
+submit_btn.textContent = "Wczytywanie listy..."
 
 
 def handle_pageshow(event) -> None:
-    # powrót strzałką "wstecz" z pamięci przeglądarki -> odśwież listę (zmiany ze strony z mapą)
+    # powrót strzałką "wstecz" z pamięci przeglądarki -> odśwież listę z serwera
     if event.persisted:
-        load_from_session()
+        asyncio.ensure_future(reload_from_server())
 
 
 window.addEventListener("pageshow", create_proxy(handle_pageshow))
-load_from_session()
+asyncio.ensure_future(reload_from_server())
     </script>
 </body>
 </html>
