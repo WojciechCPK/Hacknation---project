@@ -10,22 +10,22 @@ except ImportError:
 
 @dataclass
 class ParcelInputData:
-    """Ustandaryzowane dane wejściowe dla silnika decyzyjnego."""
+    """Ustandaryzowane dane wejściowe (zachowuje None przy braku danych)."""
     parcel_id: str
     analysis_date: date
     crop_type: str
-    area_ha: float = 1.0
+    area_ha: Optional[float] = None
 
     # Dane satelitarne (Sentinel-2 Earth Search)
     ndvi_current: Optional[float] = None
     ndwi_ndmi_current: Optional[float] = None
 
-    # Dane meteorologiczne (okno 60-dniowe oraz średnia z 10 lat z Open-Meteo / NASA POWER)
+    # Dane meteorologiczne
     precip_60d_mm: Optional[float] = None
     et0_60d_mm: Optional[float] = None
     precip_10yr_avg_mm: Optional[float] = None
     et0_10yr_avg_mm: Optional[float] = None
-    forecast_precip_14d_mm: float = 0.0
+    forecast_precip_14d_mm: Optional[float] = None  # None w trybie historycznym (bez zamiany na 0.0!)
 
     # Dane glebowe (ISRIC SoilGrids)
     soil_category: Optional[str] = None
@@ -38,10 +38,14 @@ class ParcelInputData:
     distance_to_water_m: Optional[float] = None
     has_irrigation_infra: bool = False
 
+    # Listy przekazane bezpośrednio z modułu ekstraktora
+    extractor_warnings: List[str] = field(default_factory=list)
+    extractor_sources: List[str] = field(default_factory=list)
+
 
 @dataclass
 class DecisionReport:
-    """Wynikowy raport dla rolnika wraz z uzasadnieniem i oceną niepewności."""
+    """Wynikowy raport dla rolnika wraz ze stopką źródeł i ostrzeżeń."""
     parcel_id: str
     analysis_date: date
     crop_type: str
@@ -61,9 +65,9 @@ class DecisionReport:
     # Etap 3: Rekomendacje nawadniania
     irrigation_recommendation: str = ""
 
-    # Metadane i ograniczenia (Wymóg 3.3.5 KOWR)
-    data_sources_used: List[str] = field(default_factory=list)
-    limitations_and_uncertainty: List[str] = field(default_factory=list)
+    # Stopka raportu PDF (łącząca dane z ekstraktora i silnika)
+    zrodla_danych: List[str] = field(default_factory=list)
+    ostrzezenia_i_braki: List[str] = field(default_factory=list)
 
 
 # ==============================================================================
@@ -103,7 +107,7 @@ CROP_GROUP_PROFILES: Dict[str, Dict[str, Any]] = {
         "base_dose_mm": 35,
         "agrotech_advice": (
             "Dla kukurydzy zalecana jest uprawa pasowa (strip-till) lub siew w mulcz z międzyplonów ozimych, "
-            "co ogranicza parowanie z szerokich międzyrzędzi o 20–30%. (Uwaga: sorgo i proso wykazują wyższą naturalną tolerancję na suszę)."
+            "co ogranicza parowanie z szerokich międzyrzędzi o 20–30%."
         ),
         "irrigation_tip": "Krytyczny okres zapotrzebowania na wodę przypada od wiechowania do fazy mlecznej ziarna (lipiec–sierpień)."
     },
@@ -114,8 +118,8 @@ CROP_GROUP_PROFILES: Dict[str, Dict[str, Any]] = {
         "drought_sensitivity": "bardzo_wysoka",
         "base_dose_mm": 30,
         "agrotech_advice": (
-            "W uprawach redlinowych (ziemniak) zaleca się profilowanie redlin o spłaszczonym grzbiecie lub stosowanie mikro-grobli międzyrzędowych, "
-            "które zatrzymują wodę opadową w strefie korzeniowej i zapobiegają jej spływowi."
+            "W uprawach redlinowych zaleca się profilowanie redlin o spłaszczonym grzbiecie lub stosowanie mikro-grobli międzyrzędowych, "
+            "które zatrzymują wodę opadową w strefie korzeniowej."
         ),
         "irrigation_tip": "Wymagają utrzymania stałej wilgotności gleby (min. 65–70% PPW) od zawiązywania bulw/korzeni do końca sierpnia."
     },
@@ -126,7 +130,7 @@ CROP_GROUP_PROFILES: Dict[str, Dict[str, Any]] = {
         "drought_sensitivity": "umiarkowana",
         "base_dose_mm": 30,
         "agrotech_advice": (
-            "Po zbiorze roślin oleistych (np. rzepaku) należy niezwłocznie wykonać płytką uprawę pożniwną w celu przerwania parowania "
+            "Po zbiorze roślin oleistych należy niezwłocznie wykonać płytką uprawę pożniwną w celu przerwania parowania "
             "i wykorzystania resztek pożniwnych jako warstwy ochronnej."
         ),
         "irrigation_tip": "Największa wrażliwość na deficyt wody występuje od pąkowania do końca kwitnienia i zawiązywania łuszczyn/torebek."
@@ -139,7 +143,7 @@ CROP_GROUP_PROFILES: Dict[str, Dict[str, Any]] = {
         "base_dose_mm": 25,
         "agrotech_advice": (
             "Rośliny strączkowe silnie reagują zrzucaniem kwiatów i zawiązków na suszę. Zalecany jest siew w glebę nieprzesuszoną "
-            "oraz stosowanie preparatów antystresowych/krzemowych ograniczających transpirację w okresie kwitnienia."
+            "oraz stosowanie preparatów antystresowych ograniczających transpirację w okresie kwitnienia."
         ),
         "irrigation_tip": "Nawadnianie jest najbardziej opłacalne w fazie kwitnienia i zawiązywania strąków."
     },
@@ -160,12 +164,12 @@ CROP_GROUP_PROFILES: Dict[str, Dict[str, Any]] = {
         "kc": 1.05,
         "critical_months": [5, 6, 7, 8],
         "drought_sensitivity": "bardzo_wysoka",
-        "base_dose_mm": 15,  # Mniejsze dawki, ale częstsze z uwagi na płytki system korzeniowy
+        "base_dose_mm": 15,
         "agrotech_advice": (
-            "Ze względu na bardzo płytki system korzeniowy (20–40 cm) zaleca się ściółkowanie międzyrzędzi (słomą, agrowłókniną lub biodegradowalną folią) "
+            "Ze względu na bardzo płytki system korzeniowy (20–40 cm) zaleca się ściółkowanie międzyrzędzi "
             "oraz stosowanie pasów przeciwwietrznych ograniczających wysuszanie gleby."
         ),
-        "irrigation_tip": "Wymagają częstego nawadniania małymi dawkami (10–20 mm co 3–5 dni), najlepiej za pomocą linii kroplujących lub mikrozraszaczy."
+        "irrigation_tip": "Wymagają częstego nawadniania małymi dawkami (10–20 mm co 3–5 dni), najlepiej liniami kroplującymi."
     },
     "warzywa_korzeniowe_kapustne": {
         "nazwa": "Warzywa korzeniowe, kapustne i psiankowate (marchew, kapusta, pomidor, seler)",
@@ -174,8 +178,8 @@ CROP_GROUP_PROFILES: Dict[str, Dict[str, Any]] = {
         "drought_sensitivity": "wysoka",
         "base_dose_mm": 25,
         "agrotech_advice": (
-            "W uprawie warzyw korzeniowych i kapustnych kluczowe jest utrzymanie równomiernej wilgotności bez gwałtownych wahań "
-            "(zapobiega to pękaniu korzeni i główek). Zalecane głębokie spulchnianie przed siewem bez odwracania skiby."
+            "Kluczowe jest utrzymanie równomiernej wilgotności bez gwałtownych wahań (zapobiega pękaniu korzeni i główek). "
+            "Zalecane głębokie spulchnianie przed siewem bez odwracania skiby."
         ),
         "irrigation_tip": "Rekomendowane nawadnianie kroplowe lub deszczowanie w dawkach 20–30 mm w okresie intensywnego przyrostu masy."
     },
@@ -186,10 +190,10 @@ CROP_GROUP_PROFILES: Dict[str, Dict[str, Any]] = {
         "drought_sensitivity": "umiarkowana",
         "base_dose_mm": 25,
         "agrotech_advice": (
-            "W sadach i winnicach zaleca się utrzymanie czarnego ugoru lub ściółkowanie (kora, zrębki, kompost) wyłącznie w pasach herbicydowych pod koronami drzew, "
+            "Zaleca się ściółkowanie (kora, zrębki, kompost) w pasach herbicydowych pod koronami drzew, "
             "natomiast w międzyrzędziach utrzymanie nisko koszonej murawy zatrzymującej wodę opadową."
         ),
-        "irrigation_tip": "Najwyższą efektywność zapewnia fertygacja i nawadnianie kroplowe w strefie rzutowania korony w okresie wzrostu zawiązków."
+        "irrigation_tip": "Najwyższą efektywność zapewnia fertygacja i nawadnianie kroplowe w strefie rzutowania korony."
     },
     "jagodowe_truskawka": {
         "nazwa": "Uprawy jagodowe i truskawka (borówka, malina, truskawka, porzeczka)",
@@ -198,187 +202,96 @@ CROP_GROUP_PROFILES: Dict[str, Dict[str, Any]] = {
         "drought_sensitivity": "bardzo_wysoka",
         "base_dose_mm": 15,
         "agrotech_advice": (
-            "Plantacje jagodowe (szczególnie borówka wysoka i truskawka) mają płytki system korzeniowy i wymagają obowiązkowego ściółkowania rzędów "
-            "(trocinami, korą sosnową lub słomą) w celu utrzymania wilgoci i stabilnej temperatury podłoża."
+            "Plantacje jagodowe wymagają ściółkowania rzędów (trocinami, korą sosnową lub słomą) "
+            "w celu utrzymania wilgoci i stabilnej temperatury płytkiego systemu korzeniowego."
         ),
-        "irrigation_tip": "Zalecane precyzyjne nawadnianie kroplowe małymi dawkami od początku kwitnienia aż do zakończenia zbiorów owoców."
+        "irrigation_tip": "Zalecane precyzyjne nawadnianie kroplowe małymi dawkami od początku kwitnienia do końca zbiorów."
     },
 }
 
-# Pełne mapowanie wszystkich gatunków z listy użytkownika na grupy profilowe
 SPECIES_TO_GROUP: Dict[str, str] = {
-    # Rośliny rolnicze – zbożowe
-    "gryka zwyczajna": "zboza_jare",
-    "jęczmień jary": "zboza_jare",
-    "jęczmień ozimy": "zboza_ozime",
-    "kukurydza": "kukurydza_prosowate",
-    "owies nagi": "zboza_jare",
-    "owies zwyczajny": "zboza_jare",
-    "proso zwyczajne": "kukurydza_prosowate",
-    "pszenica orkisz": "zboza_ozime",
-    "pszenica twarda": "zboza_jare",
-    "pszenica zwyczajna jara": "zboza_jare",
-    "pszenica jara": "zboza_jare",
-    "pszenica zwyczajna ozima": "zboza_ozime",
-    "pszenica ozima": "zboza_ozime",
-    "pszenżyto jare": "zboza_jare",
-    "pszenżyto ozime": "zboza_ozime",
-    "sorgo": "kukurydza_prosowate",
-    "żyto jare": "zboza_jare",
-    "żyto ozime": "zboza_ozime",
-
-    # Rośliny rolnicze – okopowe, oleiste, włókniste i specjalne
-    "brukiew": "okopowe_korzeniowe",
-    "burak cukrowy": "okopowe_korzeniowe",
-    "burak pastewny": "okopowe_korzeniowe",
-    "chmiel zwyczajny": "oleiste_wlockniste_specjalne",
-    "cykoria korzeniowa": "okopowe_korzeniowe",
-    "facelia błękitna": "oleiste_wlockniste_specjalne",
-    "gorczyca biała": "oleiste_wlockniste_specjalne",
-    "gorczyca sarepska": "oleiste_wlockniste_specjalne",
-    "kapusta pastewna": "okopowe_korzeniowe",
-    "kminek zwyczajny": "oleiste_wlockniste_specjalne",
-    "konopie siewne": "oleiste_wlockniste_specjalne",
-    "len zwyczajny": "oleiste_wlockniste_specjalne",
-    "lnianka siewna": "oleiste_wlockniste_specjalne",
-    "mak lekarski": "oleiste_wlockniste_specjalne",
-    "marchew pastewna": "okopowe_korzeniowe",
-    "rzepa ścierniskowa": "okopowe_korzeniowe",
-    "rzepak jary": "oleiste_wlockniste_specjalne",
-    "rzepak ozimy": "oleiste_wlockniste_specjalne",
-    "rzepik jary": "oleiste_wlockniste_specjalne",
-    "rzepik ozimy": "oleiste_wlockniste_specjalne",
-    "rzodkiew oleista": "oleiste_wlockniste_specjalne",
-    "słonecznik zwyczajny": "oleiste_wlockniste_specjalne",
-    "soja": "bobowate_grubonasienne",
-    "tytoń szlachetny": "oleiste_wlockniste_specjalne",
-    "ziemniak": "okopowe_korzeniowe",
-
-    # Rośliny rolnicze – bobowate i trawy
-    "bobik": "bobowate_grubonasienne",
-    "esparceta siewna": "bobowate_drobnonasienne_trawy",
-    "festulolium": "bobowate_drobnonasienne_trawy",
-    "groch siewny": "bobowate_grubonasienne",
-    "komonica zwyczajna": "bobowate_drobnonasienne_trawy",
-    "koniczyna biała": "bobowate_drobnonasienne_trawy",
-    "koniczyna białoróżowa": "bobowate_drobnonasienne_trawy",
-    "koniczyna czerwona": "bobowate_drobnonasienne_trawy",
-    "koniczyna krwistoczerwona": "bobowate_drobnonasienne_trawy",
-    "koniczyna perska": "bobowate_drobnonasienne_trawy",
-    "kostrzewa czerwona": "bobowate_drobnonasienne_trawy",
-    "kostrzewa łąkowa": "bobowate_drobnonasienne_trawy",
-    "kostrzewa owcza": "bobowate_drobnonasienne_trawy",
-    "kostrzewa szczeciniasta": "bobowate_drobnonasienne_trawy",
-    "kostrzewa trzcinowa": "bobowate_drobnonasienne_trawy",
-    "kupkówka pospolita": "bobowate_drobnonasienne_trawy",
-    "lucerna chmielowa": "bobowate_drobnonasienne_trawy",
-    "lucerna mieszańcowa": "bobowate_drobnonasienne_trawy",
-    "lucerna siewna": "bobowate_drobnonasienne_trawy",
-    "łubin biały": "bobowate_grubonasienne",
-    "łubin wąskolistny": "bobowate_grubonasienne",
-    "łubin żółty": "bobowate_grubonasienne",
-    "mietlica biaława": "bobowate_drobnonasienne_trawy",
-    "mietlica pospolita": "bobowate_drobnonasienne_trawy",
-    "mietlica rozłogowa": "bobowate_drobnonasienne_trawy",
-    "mozga trzcinowata": "bobowate_drobnonasienne_trawy",
-    "nostrzyk biały": "bobowate_drobnonasienne_trawy",
-    "rajgras wyniosły": "bobowate_drobnonasienne_trawy",
-    "seradela uprawna": "bobowate_drobnonasienne_trawy",
-    "soczewica jadalna": "bobowate_grubonasienne",
-    "stokłosa bezostna": "bobowate_drobnonasienne_trawy",
-    "stokłosa obiedkowata": "bobowate_drobnonasienne_trawy",
-    "tymotka łąkowa": "bobowate_drobnonasienne_trawy",
-    "wiechlina błotna": "bobowate_drobnonasienne_trawy",
-    "wiechlina łąkowa": "bobowate_drobnonasienne_trawy",
-    "wiechlina zwyczajna": "bobowate_drobnonasienne_trawy",
-    "wyczyniec łąkowy": "bobowate_drobnonasienne_trawy",
-    "wyka kosmata": "bobowate_drobnonasienne_trawy",
-    "wyka siewna": "bobowate_drobnonasienne_trawy",
-    "życica mieszańcowa": "bobowate_drobnonasienne_trawy",
-    "życica trwała": "bobowate_drobnonasienne_trawy",
-    "życica wielokwiatowa": "bobowate_drobnonasienne_trawy",
-
-    # Rośliny warzywne
-    "bakłażan (oberżyna)": "warzywa_korzeniowe_kapustne",
-    "bób": "bobowate_grubonasienne",
-    "brokuł": "warzywa_korzeniowe_kapustne",
-    "burak ćwikłowy": "warzywa_korzeniowe_kapustne",
-    "burak liściowy": "warzywa_plytko_korzeniace",
-    "cebula": "warzywa_plytko_korzeniace",
-    "cebula siedmiolatka": "warzywa_plytko_korzeniace",
-    "chrzan pospolity": "warzywa_korzeniowe_kapustne",
-    "cykoria sałatowa": "warzywa_plytko_korzeniace",
-    "czosnek pospolity": "warzywa_plytko_korzeniace",
-    "dynia olbrzymia": "warzywa_korzeniowe_kapustne",
-    "dynia zwyczajna": "warzywa_korzeniowe_kapustne",
-    "fasola wielokwiatowa": "bobowate_grubonasienne",
-    "fasola zwykła": "bobowate_grubonasienne",
-    "groch siewny cukrowy": "bobowate_grubonasienne",
-    "groch siewny łuskowy": "bobowate_grubonasienne",
-    "jarmuż": "warzywa_korzeniowe_kapustne",
-    "kalafior": "warzywa_korzeniowe_kapustne",
-    "kalarepa": "warzywa_korzeniowe_kapustne",
-    "kapusta brukselska": "warzywa_korzeniowe_kapustne",
-    "kapusta głowiasta biała": "warzywa_korzeniowe_kapustne",
-    "kapusta głowiasta czerwona": "warzywa_korzeniowe_kapustne",
-    "kapusta pekińska": "warzywa_plytko_korzeniace",
-    "kapusta włoska": "warzywa_korzeniowe_kapustne",
-    "kawon (arbuz)": "warzywa_korzeniowe_kapustne",
-    "koper ogrodowy": "warzywa_plytko_korzeniace",
-    "kukurydza cukrowa": "kukurydza_prosowate",
-    "marchew": "warzywa_korzeniowe_kapustne",
-    "melon": "warzywa_korzeniowe_kapustne",
-    "ogórek": "warzywa_plytko_korzeniace",
-    "papryka roczna": "warzywa_korzeniowe_kapustne",
-    "pasternak": "warzywa_korzeniowe_kapustne",
-    "pietruszka korzeniowa": "warzywa_korzeniowe_kapustne",
-    "pietruszka naciowa": "warzywa_plytko_korzeniace",
-    "pomidor": "warzywa_korzeniowe_kapustne",
-    "por": "warzywa_plytko_korzeniace",
-    "rabarbar": "warzywa_korzeniowe_kapustne",
-    "roszponka warzywna": "warzywa_plytko_korzeniace",
-    "rzepa": "warzywa_korzeniowe_kapustne",
-    "rzodkiew": "warzywa_korzeniowe_kapustne",
-    "rzodkiewka": "warzywa_plytko_korzeniace",
-    "sałata": "warzywa_plytko_korzeniace",
-    "seler korzeniowy": "warzywa_korzeniowe_kapustne",
-    "seler naciowy": "warzywa_plytko_korzeniace",
-    "skorzonera": "warzywa_korzeniowe_kapustne",
-    "szalotka": "warzywa_plytko_korzeniace",
-    "szparag": "warzywa_korzeniowe_kapustne",
-    "szpinak": "warzywa_plytko_korzeniace",
-
-    # Rośliny sadownicze
-    "agrest": "jagodowe_truskawka",
-    "aktinidia ostrolistna": "sadownicze_drzewa_krzewy",
-    "aronia czarnoowocowa": "sadownicze_drzewa_krzewy",
-    "borówka wysoka": "jagodowe_truskawka",
-    "brzoskwinia": "sadownicze_drzewa_krzewy",
-    "czereśnia": "sadownicze_drzewa_krzewy",
-    "grusza": "sadownicze_drzewa_krzewy",
-    "jabłoń": "sadownicze_drzewa_krzewy",
-    "jagoda kamczacka": "jagodowe_truskawka",
-    "jeżyna": "jagodowe_truskawka",
-    "leszczyna": "sadownicze_drzewa_krzewy",
-    "malina": "jagodowe_truskawka",
-    "morela": "sadownicze_drzewa_krzewy",
-    "orzech włoski": "sadownicze_drzewa_krzewy",
-    "pigwa": "sadownicze_drzewa_krzewy",
-    "pigwowiec": "sadownicze_drzewa_krzewy",
-    "porzeczka biała": "jagodowe_truskawka",
-    "porzeczka czarna": "jagodowe_truskawka",
-    "porzeczka czerwona": "jagodowe_truskawka",
-    "poziomka": "jagodowe_truskawka",
-    "śliwa": "sadownicze_drzewa_krzewy",
-    "truskawka": "jagodowe_truskawka",
-    "winorośl": "sadownicze_drzewa_krzewy",
-    "wiśnia": "sadownicze_drzewa_krzewy",
+    "gryka zwyczajna": "zboza_jare", "jęczmień jary": "zboza_jare", "jęczmień ozimy": "zboza_ozime",
+    "kukurydza": "kukurydza_prosowate", "owies nagi": "zboza_jare", "owies zwyczajny": "zboza_jare",
+    "proso zwyczajne": "kukurydza_prosowate", "pszenica orkisz": "zboza_ozime", "pszenica twarda": "zboza_jare",
+    "pszenica zwyczajna jara": "zboza_jare", "pszenica jara": "zboza_jare",
+    "pszenica zwyczajna ozima": "zboza_ozime", "pszenica ozima": "zboza_ozime",
+    "pszenżyto jare": "zboza_jare", "pszenżyto ozime": "zboza_ozime", "sorgo": "kukurydza_prosowate",
+    "żyto jare": "zboza_jare", "żyto ozime": "zboza_ozime", "brukiew": "okopowe_korzeniowe",
+    "burak cukrowy": "okopowe_korzeniowe", "burak pastewny": "okopowe_korzeniowe",
+    "chmiel zwyczajny": "oleiste_wlockniste_specjalne", "cykoria korzeniowa": "okopowe_korzeniowe",
+    "facelia błękitna": "oleiste_wlockniste_specjalne", "gorczyca biała": "oleiste_wlockniste_specjalne",
+    "gorczyca sarepska": "oleiste_wlockniste_specjalne", "kapusta pastewna": "okopowe_korzeniowe",
+    "kminek zwyczajny": "oleiste_wlockniste_specjalne", "konopie siewne": "oleiste_wlockniste_specjalne",
+    "len zwyczajny": "oleiste_wlockniste_specjalne", "lnianka siewna": "oleiste_wlockniste_specjalne",
+    "mak lekarski": "oleiste_wlockniste_specjalne", "marchew pastewna": "okopowe_korzeniowe",
+    "rzepa ścierniskowa": "okopowe_korzeniowe", "rzepak jary": "oleiste_wlockniste_specjalne",
+    "rzepak ozimy": "oleiste_wlockniste_specjalne", "rzepik jary": "oleiste_wlockniste_specjalne",
+    "rzepik ozimy": "oleiste_wlockniste_specjalne", "rzodkiew oleista": "oleiste_wlockniste_specjalne",
+    "słonecznik zwyczajny": "oleiste_wlockniste_specjalne", "soja": "bobowate_grubonasienne",
+    "tytoń szlachetny": "oleiste_wlockniste_specjalne", "ziemniak": "okopowe_korzeniowe",
+    "bobik": "bobowate_grubonasienne", "esparceta siewna": "bobowate_drobnonasienne_trawy",
+    "festulolium": "bobowate_drobnonasienne_trawy", "groch siewny": "bobowate_grubonasienne",
+    "komonica zwyczajna": "bobowate_drobnonasienne_trawy", "koniczyna biała": "bobowate_drobnonasienne_trawy",
+    "koniczyna białoróżowa": "bobowate_drobnonasienne_trawy", "koniczyna czerwona": "bobowate_drobnonasienne_trawy",
+    "koniczyna krwistoczerwona": "bobowate_drobnonasienne_trawy", "koniczyna perska": "bobowate_drobnonasienne_trawy",
+    "kostrzewa czerwona": "bobowate_drobnonasienne_trawy", "kostrzewa łąkowa": "bobowate_drobnonasienne_trawy",
+    "kostrzewa owcza": "bobowate_drobnonasienne_trawy", "kostrzewa szczeciniasta": "bobowate_drobnonasienne_trawy",
+    "kostrzewa trzcinowa": "bobowate_drobnonasienne_trawy", "kupkówka pospolita": "bobowate_drobnonasienne_trawy",
+    "lucerna chmielowa": "bobowate_drobnonasienne_trawy", "lucerna mieszańcowa": "bobowate_drobnonasienne_trawy",
+    "lucerna siewna": "bobowate_drobnonasienne_trawy", "łubin biały": "bobowate_grubonasienne",
+    "łubin wąskolistny": "bobowate_grubonasienne", "łubin żółty": "bobowate_grubonasienne",
+    "mietlica biaława": "bobowate_drobnonasienne_trawy", "mietlica pospolita": "bobowate_drobnonasienne_trawy",
+    "mietlica rozłogowa": "bobowate_drobnonasienne_trawy", "mozga trzcinowata": "bobowate_drobnonasienne_trawy",
+    "nostrzyk biały": "bobowate_drobnonasienne_trawy", "rajgras wyniosły": "bobowate_drobnonasienne_trawy",
+    "seradela uprawna": "bobowate_drobnonasienne_trawy", "soczewica jadalna": "bobowate_grubonasienne",
+    "stokłosa bezostna": "bobowate_drobnonasienne_trawy", "stokłosa obiedkowata": "bobowate_drobnonasienne_trawy",
+    "tymotka łąkowa": "bobowate_drobnonasienne_trawy", "wiechlina błotna": "bobowate_drobnonasienne_trawy",
+    "wiechlina łąkowa": "bobowate_drobnonasienne_trawy", "wiechlina zwyczajna": "bobowate_drobnonasienne_trawy",
+    "wyczyniec łąkowy": "bobowate_drobnonasienne_trawy", "wyka kosmata": "bobowate_drobnonasienne_trawy",
+    "wyka siewna": "bobowate_drobnonasienne_trawy", "życica mieszańcowa": "bobowate_drobnonasienne_trawy",
+    "życica trwała": "bobowate_drobnonasienne_trawy", "życica wielokwiatowa": "bobowate_drobnonasienne_trawy",
+    "bakłażan (oberżyna)": "warzywa_korzeniowe_kapustne", "bób": "bobowate_grubonasienne",
+    "brokuł": "warzywa_korzeniowe_kapustne", "burak ćwikłowy": "warzywa_korzeniowe_kapustne",
+    "burak liściowy": "warzywa_plytko_korzeniace", "cebula": "warzywa_plytko_korzeniace",
+    "cebula siedmiolatka": "warzywa_plytko_korzeniace", "chrzan pospolity": "warzywa_korzeniowe_kapustne",
+    "cykoria sałatowa": "warzywa_plytko_korzeniace", "czosnek pospolity": "warzywa_plytko_korzeniace",
+    "dynia olbrzymia": "warzywa_korzeniowe_kapustne", "dynia zwyczajna": "warzywa_korzeniowe_kapustne",
+    "fasola wielokwiatowa": "bobowate_grubonasienne", "fasola zwykła": "bobowate_grubonasienne",
+    "groch siewny cukrowy": "bobowate_grubonasienne", "groch siewny łuskowy": "bobowate_grubonasienne",
+    "jarmuż": "warzywa_korzeniowe_kapustne", "kalafior": "warzywa_korzeniowe_kapustne",
+    "kalarepa": "warzywa_korzeniowe_kapustne", "kapusta brukselska": "warzywa_korzeniowe_kapustne",
+    "kapusta głowiasta biała": "warzywa_korzeniowe_kapustne", "kapusta głowiasta czerwona": "warzywa_korzeniowe_kapustne",
+    "kapusta pekińska": "warzywa_plytko_korzeniace", "kapusta włoska": "warzywa_korzeniowe_kapustne",
+    "kawon (arbuz)": "warzywa_korzeniowe_kapustne", "koper ogrodowy": "warzywa_plytko_korzeniace",
+    "kukurydza cukrowa": "kukurydza_prosowate", "marchew": "warzywa_korzeniowe_kapustne",
+    "melon": "warzywa_korzeniowe_kapustne", "ogórek": "warzywa_plytko_korzeniace",
+    "papryka roczna": "warzywa_korzeniowe_kapustne", "pasternak": "warzywa_korzeniowe_kapustne",
+    "pietruszka korzeniowa": "warzywa_korzeniowe_kapustne", "pietruszka naciowa": "warzywa_plytko_korzeniace",
+    "pomidor": "warzywa_korzeniowe_kapustne", "por": "warzywa_plytko_korzeniace",
+    "rabarbar": "warzywa_korzeniowe_kapustne", "roszponka warzywna": "warzywa_plytko_korzeniace",
+    "rzepa": "warzywa_korzeniowe_kapustne", "rzodkiew": "warzywa_korzeniowe_kapustne",
+    "rzodkiewka": "warzywa_plytko_korzeniace", "sałata": "warzywa_plytko_korzeniace",
+    "seler korzeniowy": "warzywa_korzeniowe_kapustne", "seler naciowy": "warzywa_plytko_korzeniace",
+    "skorzonera": "warzywa_korzeniowe_kapustne", "szalotka": "warzywa_plytko_korzeniace",
+    "szparag": "warzywa_korzeniowe_kapustne", "szpinak": "warzywa_plytko_korzeniace",
+    "agrest": "jagodowe_truskawka", "aktinidia ostrolistna": "sadownicze_drzewa_krzewy",
+    "aronia czarnoowocowa": "sadownicze_drzewa_krzewy", "borówka wysoka": "jagodowe_truskawka",
+    "brzoskwinia": "sadownicze_drzewa_krzewy", "czereśnia": "sadownicze_drzewa_krzewy",
+    "grusza": "sadownicze_drzewa_krzewy", "jabłoń": "sadownicze_drzewa_krzewy",
+    "jagoda kamczacka": "jagodowe_truskawka", "jeżyna": "jagodowe_truskawka",
+    "leszczyna": "sadownicze_drzewa_krzewy", "malina": "jagodowe_truskawka",
+    "morela": "sadownicze_drzewa_krzewy", "orzech włoski": "sadownicze_drzewa_krzewy",
+    "pigwa": "sadownicze_drzewa_krzewy", "pigwowiec": "sadownicze_drzewa_krzewy",
+    "porzeczka biała": "jagodowe_truskawka", "porzeczka czarna": "jagodowe_truskawka",
+    "porzeczka czerwona": "jagodowe_truskawka", "poziomka": "jagodowe_truskawka",
+    "śliwa": "sadownicze_drzewa_krzewy", "truskawka": "jagodowe_truskawka",
+    "winorośl": "sadownicze_drzewa_krzewy", "wiśnia": "sadownicze_drzewa_krzewy",
     "żurawina wielkoowocowa": "jagodowe_truskawka",
 }
 
 
 class WaterDecisionEngine:
-    """Silnik algorytmów decyzyjnych zintegrowany z data_extractor.py i bazą 130+ gatunków."""
+    """Silnik algorytmów decyzyjnych z pełną obsługą wartości None i raportowaniem braków."""
 
     SOIL_AWC_MAP: Dict[str, float] = {
         "bardzo lekka": 85.0,
@@ -391,7 +304,6 @@ class WaterDecisionEngine:
 
     @classmethod
     def get_crop_profile(cls, crop_name: str) -> Dict[str, Any]:
-        """Zwraca profil hydro-agrotechniczny dla konkretnego gatunku rośliny."""
         normalized = (crop_name or "").lower().strip()
         group_key = SPECIES_TO_GROUP.get(normalized, "zboza_jare")
         return CROP_GROUP_PROFILES[group_key]
@@ -400,30 +312,39 @@ class WaterDecisionEngine:
     def from_analiza_dzialki(
         cls, analiza: AnalizaDzialki, has_irrigation_infra: bool = False
     ) -> ParcelInputData:
-        """Adapter mapujący obiekt AnalizaDzialki (z data_extractor.py) na ParcelInputData."""
-        kat_gleby = (analiza.kategoria_gleby or "").lower().strip()
-        base_awc = cls.SOIL_AWC_MAP.get(kat_gleby)
-
-        if base_awc is not None and analiza.prochnica_proc is not None:
-            bonus_prochnica = max(0.0, (analiza.prochnica_proc - 1.5) * 8.0)
-            base_awc = round(base_awc + bonus_prochnica, 1)
+        """
+        Adapter mapujący obiekt AnalizaDzialki na ParcelInputData.
+        Zgodnie z poradą nr 1: zachowuje None dla brakujących danych (np. prognoza_opadow_7_14d
+        w trybie historycznym lub kategoria_gleby w zabudowie) oraz pobiera listy ostrzeżeń i źródeł.
+        """
+        base_awc: Optional[float] = None
+        if analiza.kategoria_gleby is not None:
+            kat_gleby = str(analiza.kategoria_gleby).lower().strip()
+            base_awc = cls.SOIL_AWC_MAP.get(kat_gleby)
+            if base_awc is not None and analiza.prochnica_proc is not None:
+                bonus_prochnica = max(0.0, (analiza.prochnica_proc - 1.5) * 8.0)
+                base_awc = round(base_awc + bonus_prochnica, 1)
 
         d_analizy = analiza.data_analizy
         if isinstance(d_analizy, str):
             d_analizy = date.fromisoformat(d_analizy)
 
+        # Bezpieczne pobranie list ostrzeżeń i źródeł przekazanych z ekstraktora
+        ostrzezenia = list(getattr(analiza, "ostrzezenia_i_braki", None) or [])
+        zrodla = list(getattr(analiza, "zrodla_danych", None) or [])
+
         return ParcelInputData(
             parcel_id=analiza.teryt,
             analysis_date=d_analizy,
             crop_type=(analiza.uprawa or "Pszenica zwyczajna ozima").strip(),
-            area_ha=analiza.powierzchnia_ha or 1.0,
+            area_ha=analiza.powierzchnia_ha,  # Bez zamiany None na 1.0!
             ndvi_current=analiza.ndvi,
             ndwi_ndmi_current=analiza.ndwi_ndmi,
             precip_60d_mm=analiza.opady_30_60d,
             et0_60d_mm=analiza.et0_30_60d,
             precip_10yr_avg_mm=analiza.opady_sr_10l,
             et0_10yr_avg_mm=analiza.et0_sr_10l,
-            forecast_precip_14d_mm=analiza.prognoza_opadow_7_14d or 0.0,
+            forecast_precip_14d_mm=analiza.prognoza_opadow_7_14d,  # Zachowuje None w trybie historycznym!
             soil_category=analiza.kategoria_gleby,
             humus_percent=analiza.prochnica_proc,
             estimated_awc_mm=base_awc,
@@ -431,6 +352,8 @@ class WaterDecisionEngine:
             aspect_dir=analiza.ekspozycja,
             distance_to_water_m=analiza.odl_od_wody_m,
             has_irrigation_infra=has_irrigation_infra,
+            extractor_warnings=ostrzezenia,
+            extractor_sources=zrodla,
         )
 
     def evaluate_from_extractor(
@@ -451,16 +374,117 @@ class WaterDecisionEngine:
             water_balance_60d_mm=None,
             historical_balance_diff_mm=None,
             historical_vulnerability="NIEOKREŚLONA",
+            zrodla_danych=list(data.extractor_sources),
+            ostrzezenia_i_braki=list(data.extractor_warnings),
         )
 
-        # KROK 1: Ocena stanu wilgotności z uwzględnieniem specyfiki gatunku
-        risk_score = self._step1_assess_moisture_status(data, report, crop_profile)
+        # KROK 1: Ocena stanu wilgotności (z ochroną is not None przed każdym działaniem)
+        risk_score, has_any_data = self._step1_assess_moisture_status(data, report, crop_profile)
 
-        # KROK 2: Rekomendacje retencyjne i gatunkowe zalecenia agrotechniczne
+        # Jeśli brakuje absolutnie wszystkich kluczowych danych, nie zgadujemy niskiego ryzyka
+        if not has_any_data:
+            report.drought_risk_level = "BRAK DANYCH DO OCENY"
+
+        # KROK 2: Rekomendacje retencyjne i agrotechniczne
         self._step2_generate_retention_and_agrotech(data, report, risk_score, crop_profile)
 
-        # KROK 3: Rekomendacje dotyczące nawadniania dopasowane do gatunku
+        # KROK 3: Rekomendacje nawadniania (z rozróżnieniem trybu bieżącego i historycznego)
         self._step3_generate_irrigation_advice(data, report, risk_score, crop_profile)
 
-        # KROK 4: Transparentne raportowanie ograniczeń i braków danych.
-        self
+        # KROK 4: Uzupełnienie stopki o lokalne ograniczenia wykryte podczas obliczeń
+        self._audit_data_limitations(data, report)
+
+        # Usunięcie ewentualnych duplikatów w stopce przy zachowaniu kolejności
+        report.zrodla_danych = list(dict.fromkeys(report.zrodla_danych))
+        report.ostrzezenia_i_braki = list(dict.fromkeys(report.ostrzezenia_i_braki))
+
+        return report
+
+    def _step1_assess_moisture_status(
+        self, data: ParcelInputData, report: DecisionReport, crop_profile: Dict[str, Any]
+    ) -> tuple[int, bool]:
+        risk_score = 0
+        has_any_data = False
+
+        # 1A. Bieżący Klimatyczny Bilans Wodny
+        if data.precip_60d_mm is not None and data.et0_60d_mm is not None:
+            has_any_data = True
+            report.zrodla_danych.append("Dane meteorologiczne bieżące (Open-Meteo)")
+            crop_et = data.et0_60d_mm * crop_profile["kc"]
+            kbw_current = round(data.precip_60d_mm - crop_et, 1)
+            report.water_balance_60d_mm = kbw_current
+
+            if data.precip_10yr_avg_mm is not None and data.et0_10yr_avg_mm is not None:
+                report.zrodla_danych.append("Dane klimatyczne wieloletnie 10 lat (Open-Meteo / NASA POWER)")
+                kbw_10yr = data.precip_10yr_avg_mm - (data.et0_10yr_avg_mm * crop_profile["kc"])
+                diff_vs_10yr = round(kbw_current - kbw_10yr, 1)
+                report.historical_balance_diff_mm = diff_vs_10yr
+
+                if diff_vs_10yr < -50:
+                    risk_score += 20
+                    report.status_justifications.append(
+                        f"Bieżący bilans wodny ({kbw_current} mm) jest o {abs(diff_vs_10yr)} mm gorszy od średniej 10-letniej dla tego okresu."
+                    )
+
+            if kbw_current < -100:
+                risk_score += 35
+                report.status_justifications.append(
+                    f"Głęboki deficyt wodny z ostatnich 60 dni ({kbw_current} mm) dla gatunku '{data.crop_type}' (Kc={crop_profile['kc']})."
+                )
+            elif kbw_current < -45:
+                risk_score += 20
+                report.status_justifications.append(
+                    f"Umiarkowany niedobór wody w ostatnich 60 dniach ({kbw_current} mm) dla uprawy '{data.crop_type}'."
+                )
+            else:
+                report.status_justifications.append(
+                    f"Bilans wodny z ostatnich 60 dni ({kbw_current} mm) mieści się w normie dla gatunku '{data.crop_type}'."
+                )
+
+        # 1B. Wrażliwość gatunku i faza krytyczna
+        if data.analysis_date.month in crop_profile["critical_months"] and risk_score >= 20:
+            bonus = 15 if crop_profile["drought_sensitivity"] == "bardzo_wysoka" else 10
+            risk_score += bonus
+            report.status_justifications.append(
+                f"Analiza przypada na okres krytycznego zapotrzebowania wodnego dla grupy '{crop_profile['nazwa']}' "
+                f"(wrażliwość: {crop_profile['drought_sensitivity'].replace('_', ' ')})."
+            )
+
+        # 1C. Dane satelitarne (Sentinel-2)
+        if data.ndvi_current is not None or data.ndwi_ndmi_current is not None:
+            has_any_data = True
+            report.zrodla_danych.append("Dane satelitarne (Sentinel-2 Earth Search)")
+
+        if data.ndwi_ndmi_current is not None and data.ndwi_ndmi_current < -0.05:
+            risk_score += 20
+            report.status_justifications.append(
+                f"Niski wskaźnik uwodnienia łanu (NDWI/NDMI: {data.ndwi_ndmi_current:.2f}) potwierdza stres wodny roślin."
+            )
+
+        if (
+            data.ndvi_current is not None
+            and data.ndvi_current < 0.45
+            and data.analysis_date.month in crop_profile["critical_months"]
+        ):
+            risk_score += 10
+            report.status_justifications.append(
+                f"Obniżony wskaźnik wegetacji (NDVI: {data.ndvi_current:.2f}) w fazie krytycznej dla uprawy."
+            )
+
+        # 1D. Podatność glebowa (ISRIC SoilGrids)
+        if data.estimated_awc_mm is not None:
+            has_any_data = True
+            report.zrodla_danych.append("Dane glebowe (ISRIC SoilGrids v2.0)")
+            humus_info = f", próchnica {data.humus_percent}%" if data.humus_percent is not None else ""
+
+            if data.estimated_awc_mm < 125:
+                risk_score += 20
+                report.historical_vulnerability = f"WYSOKA (gleba {data.soil_category}{humus_info})"
+                report.status_justifications.append(
+                    f"Gleba kategorii '{data.soil_category}' (pojemność wodna {data.estimated_awc_mm} mm) szybko traci zapasy wilgoci."
+                )
+            elif data.estimated_awc_mm < 175:
+                risk_score += 10
+                report.historical_vulnerability = f"UMIARKOWANA (gleba {data.soil_category}{humus_info})"
+            else:
+                report.historical_vulnerability = f
