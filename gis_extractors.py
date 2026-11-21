@@ -1,15 +1,61 @@
 from datetime import date, timedelta
-from typing import Tuple, Dict, Optional
+from typing import Tuple, Dict, Optional, Any
+import json
 import math
+import os
+import threading
 import requests
 import rasterio
 from pyproj import Transformer
+from shapely.geometry import Point, LineString
+
+
+class _BezpiecznyCache:
+    """Wielowątkowy cache JSON na dysku."""
+    _locks: Dict[str, threading.Lock] = {}
+    _meta_lock = threading.Lock()
+
+    @classmethod
+    def _get_lock(cls, sciezka: str) -> threading.Lock:
+        with cls._meta_lock:
+            if sciezka not in cls._locks:
+                cls._locks[sciezka] = threading.Lock()
+            return cls._locks[sciezka]
+
+    @classmethod
+    def wczytaj(cls, sciezka: str, klucz: str) -> Any:
+        lock = cls._get_lock(sciezka)
+        with lock:
+            if not os.path.exists(sciezka):
+                return None
+            try:
+                with open(sciezka, "r", encoding="utf-8") as f:
+                    return json.load(f).get(klucz)
+            except (OSError, json.JSONDecodeError):
+                return None
+
+    @classmethod
+    def zapisz(cls, sciezka: str, klucz: str, wartosc: Any) -> None:
+        lock = cls._get_lock(sciezka)
+        with lock:
+            dane = {}
+            if os.path.exists(sciezka):
+                try:
+                    with open(sciezka, "r", encoding="utf-8") as f:
+                        dane = json.load(f)
+                except (OSError, json.JSONDecodeError):
+                    dane = {}
+            dane[klucz] = wartosc
+            with open(sciezka, "w", encoding="utf-8") as f:
+                json.dump(dane, f, ensure_ascii=False, indent=2)
 
 
 class Dane_RzezbyTerenu:
-    """Pobiera wysokości z NMT GUGiK (siatka 3x3) i liczy nachylenie oraz ekspozycję (algorytm Horna)."""
+    """Pobiera wysokości z NMT GUGiK (1 m), a w razie blokady z EU-DEM (25 m) lub Open-Meteo (90 m)."""
     GUGIK_NMT_URL = "https://services.gugik.gov.pl/nmt/"
+    OPEN_TOPO_URL = "https://api.opentopodata.org/v1/eudem25m"
     OPEN_METEO_ELEV_URL = "https://api.open-meteo.com/v1/elevation"
+    CACHE_FILE = "rzezba_cache.json"
 
     def __init__(self, wspolrzedne: Tuple[float, float]):
         self.lat, self.lon = wspolrzedne
@@ -21,7 +67,7 @@ class Dane_RzezbyTerenu:
         resp = requests.get(
             self.GUGIK_NMT_URL,
             params={"request": "GetHByPointList", "list": lista_str},
-            timeout=15,
+            timeout=10,
         )
         resp.raise_for_status()
         wysokosci = []
@@ -35,7 +81,24 @@ class Dane_RzezbyTerenu:
             raise RuntimeError(f"NMT GUGiK zwróciło niepełną siatkę ({len(wysokosci)}/9)")
         return wysokosci
 
-    def _pobierz_wysokosci_fallback(self, punkty_2180) -> list[float]:
+    def _pobierz_wysokosci_opentopodata(self, punkty_2180) -> list[float]:
+        lokalizacje = []
+        for e, n in punkty_2180:
+            lon, lat = self.to_4326.transform(e, n)
+            lokalizacje.append(f"{lat:.6f},{lon:.6f}")
+        resp = requests.get(
+            self.OPEN_TOPO_URL,
+            params={"locations": "|".join(lokalizacje)},
+            timeout=12,
+        )
+        resp.raise_for_status()
+        wyniki = resp.json().get("results", [])
+        wysokosci = [float(r["elevation"]) for r in wyniki if r.get("elevation") is not None]
+        if len(wysokosci) != 9:
+            raise RuntimeError("OpenTopoData EU-DEM nie zwróciło 9 punktów")
+        return wysokosci
+
+    def _pobierz_wysokosci_open_meteo(self, punkty_2180) -> list[float]:
         lats, lons = [], []
         for e, n in punkty_2180:
             lon, lat = self.to_4326.transform(e, n)
@@ -44,34 +107,71 @@ class Dane_RzezbyTerenu:
         resp = requests.get(
             self.OPEN_METEO_ELEV_URL,
             params={"latitude": ",".join(lats), "longitude": ",".join(lons)},
-            timeout=15,
+            timeout=10,
         )
         resp.raise_for_status()
         elev = resp.json().get("elevation", [])
         if len(elev) != 9:
-            raise RuntimeError("Fallback elevation API nie zwróciło 9 punktów")
+            raise RuntimeError("Open-Meteo Elevation nie zwróciło 9 punktów")
         return [float(x) for x in elev]
 
-    def pobierz_nachylenie_i_ekspozycje(self, krok_m: float = 20.0) -> Dict[str, object]:
-        e0, n0 = self.to_2180.transform(self.lon, self.lat)
+    def pobierz_nachylenie_i_ekspozycje(self, krok_m: float = 25.0) -> Dict[str, Any]:
+        klucz = f"v3_{round(self.lat, 4)}_{round(self.lon, 4)}_{krok_m}"
+        z_cache = _BezpiecznyCache.wczytaj(self.CACHE_FILE, klucz)
+        if z_cache is not None:
+            return z_cache
 
+        e0, n0 = self.to_2180.transform(self.lon, self.lat)
         punkty = [
             (e0 - krok_m, n0 + krok_m), (e0, n0 + krok_m), (e0 + krok_m, n0 + krok_m),
             (e0 - krok_m, n0),          (e0, n0),          (e0 + krok_m, n0),
             (e0 - krok_m, n0 - krok_m), (e0, n0 - krok_m), (e0 + krok_m, n0 - krok_m),
         ]
 
-        try:
-            a, b, c, d, e, f, g, h, i = self._pobierz_wysokosci_gugik(punkty)
-        except Exception as err:
-            print(f"    (NMT GUGiK niedostępne: {err} -> używam fallback Elevation API)")
-            a, b, c, d, e, f, g, h, i = self._pobierz_wysokosci_fallback(punkty)
+        zrodlo = None
+        ostrzezenie = None
+        wysokosci = None
 
+        kolejnosc = [
+            (
+                self._pobierz_wysokosci_gugik,
+                "GUGiK NMT (siatka 1 m, obliczenia metodą Horna)",
+                None,
+            ),
+            (
+                self._pobierz_wysokosci_opentopodata,
+                "OpenTopoData EU-DEM v1.1 (25 m — zapasowe)",
+                "NMT GUGiK chwilowo niedostępne — nachylenie wyliczono z europejskiego modelu EU-DEM (rozdzielczość 25 m).",
+            ),
+            (
+                self._pobierz_wysokosci_open_meteo,
+                "Open-Meteo Elevation (Copernicus DEM 90 m — zapasowe)",
+                "NMT GUGiK i EU-DEM niedostępne — nachylenie wyliczono z modelu Copernicus DEM (rozdzielczość 90 m).",
+            ),
+        ]
+
+        for funkcja, opis_zrodla, opis_ostrz in kolejnosc:
+            try:
+                wysokosci = funkcja(punkty)
+                zrodlo = opis_zrodla
+                ostrzezenie = opis_ostrz
+                break
+            except Exception:
+                continue
+
+        if wysokosci is None:
+            return {
+                "nachylenie_sr": None,
+                "ekspozycja": None,
+                "zrodlo": "brak danych",
+                "ostrzezenie": "Brak danych o rzeźbie terenu (wszystkie serwery wysokościowe chwilowo niedostępne).",
+            }
+
+        a, b, c, d, e, f, g, h, i = wysokosci
         dz_dx = ((c + 2 * f + i) - (a + 2 * d + g)) / (8.0 * krok_m)
         dz_dy = ((a + 2 * b + c) - (g + 2 * h + i)) / (8.0 * krok_m)
 
         nachylenie_st = round(math.degrees(math.atan(math.hypot(dz_dx, dz_dy))), 2)
-
         if nachylenie_st < 0.5:
             ekspozycja = "Płaski"
         else:
@@ -79,37 +179,45 @@ class Dane_RzezbyTerenu:
             kierunki = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
             ekspozycja = kierunki[int((azymut + 22.5) // 45) % 8]
 
-        return {"nachylenie_sr": nachylenie_st, "ekspozycja": ekspozycja}
+        wynik = {
+            "nachylenie_sr": nachylenie_st,
+            "ekspozycja": ekspozycja,
+            "zrodlo": zrodlo,
+            "ostrzezenie": ostrzezenie,
+        }
+        _BezpiecznyCache.zapisz(self.CACHE_FILE, klucz, wynik)
+        return wynik
 
 
 class Dane_Satelitarne:
-    """Pobiera bezchmurną scenę Sentinel-2 z publicznego Earth Search (bez konta) i liczy NDVI oraz NDMI."""
+    """Pobiera bezchmurną scenę Sentinel-2 (do 10 lat wstecz) z Earth Search i liczy NDVI oraz NDMI."""
     STAC_SEARCH_URL = "https://earth-search.aws.element84.com/v1/search"
+    CACHE_FILE = "satelita_cache.json"
 
-    def __init__(self, wspolrzedne: Tuple[float, float], data_analizy: date = date.today()):
+    def __init__(self, wspolrzedne: Tuple[float, float], data_analizy: Optional[date] = None):
         self.lat, self.lon = wspolrzedne
-        self.data_analizy = data_analizy
+        self.data_analizy = data_analizy or date.today()
 
-    def _wyszukaj_sceny(self, dni_wstecz: int, max_chmury: int) -> list:
+    def _wyszukaj_sceny(self, kolekcja: str, dni_wstecz: int, max_chmury: int) -> list:
         start = (self.data_analizy - timedelta(days=dni_wstecz)).isoformat()
         koniec = self.data_analizy.isoformat()
         payload = {
-            "collections": ["sentinel-2-c1-l2a"],
+            "collections": [kolekcja],
             "intersects": {"type": "Point", "coordinates": [self.lon, self.lat]},
             "datetime": f"{start}T00:00:00Z/{koniec}T23:59:59Z",
             "query": {"eo:cloud_cover": {"lt": max_chmury}},
             "sortby": [{"field": "properties.datetime", "direction": "desc"}],
             "limit": 5,
         }
-        resp = requests.post(self.STAC_SEARCH_URL, json=payload, timeout=25)
+        resp = requests.post(self.STAC_SEARCH_URL, json=payload, timeout=18)
         resp.raise_for_status()
         return resp.json().get("features", [])
 
-    def _odczytaj_piksel_odbicia(self, asset: dict) -> Optional[float]:
+    def _odczytaj_piksel_odbicia(self, asset: dict, uzyj_offsetu: bool = True) -> Optional[float]:
         href = asset["href"]
         band_meta = (asset.get("raster:bands") or [{}])[0]
         scale = band_meta.get("scale", 0.0001)
-        offset = band_meta.get("offset", -0.1)
+        offset = band_meta.get("offset", -0.1) if uzyj_offsetu else 0.0
 
         with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", AWS_NO_SIGN_REQUEST="YES"):
             with rasterio.open(href) as src:
@@ -121,44 +229,85 @@ class Dane_Satelitarne:
             return None
         return max(0.0, val * scale + offset)
 
-    def pobierz_ndvi_i_ndmi(self) -> Dict[str, Optional[float]]:
-        sceny = self._wyszukaj_sceny(dni_wstecz=60, max_chmury=30)
-        if not sceny:
-            sceny = self._wyszukaj_sceny(dni_wstecz=120, max_chmury=60)
+    def pobierz_ndvi_i_ndmi(self) -> Dict[str, Any]:
+        klucz = f"v2_{round(self.lat, 4)}_{round(self.lon, 4)}_{self.data_analizy.isoformat()}"
+        z_cache = _BezpiecznyCache.wczytaj(self.CACHE_FILE, klucz)
+        if z_cache is not None:
+            return z_cache
 
-        for scena in sceny:
-            assets = scena.get("assets", {})
-            if not all(k in assets for k in ("red", "nir", "swir16")):
-                continue
+        kolekcje = [
+            ("sentinel-2-c1-l2a", True),
+            ("sentinel-2-l2a", False),
+        ]
+
+        for kolekcja, uzyj_offsetu in kolekcje:
             try:
-                red = self._odczytaj_piksel_odbicia(assets["red"])
-                nir = self._odczytaj_piksel_odbicia(assets["nir"])
-                swir16 = self._odczytaj_piksel_odbicia(assets["swir16"])
+                sceny = self._wyszukaj_sceny(kolekcja, dni_wstecz=60, max_chmury=30)
+                rozszerzone_okno = False
+                if not sceny:
+                    sceny = self._wyszukaj_sceny(kolekcja, dni_wstecz=120, max_chmury=60)
+                    rozszerzone_okno = True
             except Exception:
                 continue
 
-            if red is None or nir is None or swir16 is None:
-                continue
-            if (nir + red) == 0 or (nir + swir16) == 0:
-                continue
+            for scena in sceny:
+                assets = scena.get("assets", {})
+                if not all(k in assets for k in ("red", "nir", "swir16")):
+                    continue
+                try:
+                    red = self._odczytaj_piksel_odbicia(assets["red"], uzyj_offsetu=uzyj_offsetu)
+                    nir = self._odczytaj_piksel_odbicia(assets["nir"], uzyj_offsetu=uzyj_offsetu)
+                    swir16 = self._odczytaj_piksel_odbicia(assets["swir16"], uzyj_offsetu=uzyj_offsetu)
+                except Exception:
+                    continue
 
-            ndvi = round((nir - red) / (nir + red), 3)
-            ndmi = round((nir - swir16) / (nir + swir16), 3)
-            data_sceny = scena["properties"].get("datetime", "")[:10]
-            print(f"    (scena Sentinel-2 z dnia {data_sceny}, zachmurzenie {scena['properties'].get('eo:cloud_cover')}%)")
-            return {"ndvi": ndvi, "ndwi_ndmi": ndmi}
+                if red is None or nir is None or swir16 is None:
+                    continue
+                if (nir + red) == 0 or (nir + swir16) == 0:
+                    continue
 
-        return {"ndvi": None, "ndwi_ndmi": None}
+                data_sceny = scena["properties"].get("datetime", "")[:10]
+                chmury = round(float(scena["properties"].get("eo:cloud_cover", 0.0)), 1)
+                ostrzezenie = None
+                if rozszerzone_okno:
+                    ostrzezenie = (
+                        f"Duże zachmurzenie przed {self.data_analizy} — użyto starszej sceny Sentinel-2 "
+                        f"z dnia {data_sceny} (zachmurzenie sceny {chmury}%)."
+                    )
+
+                wynik = {
+                    "ndvi": round((nir - red) / (nir + red), 3),
+                    "ndwi_ndmi": round((nir - swir16) / (nir + swir16), 3),
+                    "data_sceny": data_sceny,
+                    "zrodlo": f"Sentinel-2 Earth Search ({kolekcja}, scena z {data_sceny}, chmury {chmury}%)",
+                    "ostrzezenie": ostrzezenie,
+                }
+                _BezpiecznyCache.zapisz(self.CACHE_FILE, klucz, wynik)
+                return wynik
+
+        return {
+            "ndvi": None,
+            "ndwi_ndmi": None,
+            "data_sceny": None,
+            "zrodlo": "brak danych",
+            "ostrzezenie": f"Brak bezchmurnego zdjęcia satelitarnego Sentinel-2 w oknie 120 dni przed {self.data_analizy}.",
+        }
 
 
 class Dane_Glebowe:
-    """Pobiera uziarnienie i węgiel organiczny (0–30 cm) z ISRIC SoilGrids v2.0."""
+    """Pobiera uziarnienie i węgiel organiczny (0–30 cm) z ISRIC SoilGrids v2.0 (bez fałszywych zer)."""
     SOILGRIDS_URL = "https://rest.isric.org/soilgrids/v2.0/properties/query"
+    CACHE_FILE = "gleba_cache.json"
 
     def __init__(self, wspolrzedne: Tuple[float, float]):
         self.lat, self.lon = wspolrzedne
 
-    def pobierz_glebe(self) -> Dict[str, object]:
+    def pobierz_glebe(self) -> Dict[str, Any]:
+        klucz = f"v2_{round(self.lat, 4)}_{round(self.lon, 4)}"
+        z_cache = _BezpiecznyCache.wczytaj(self.CACHE_FILE, klucz)
+        if z_cache is not None:
+            return z_cache
+
         params = [
             ("lon", self.lon),
             ("lat", self.lat),
@@ -172,12 +321,16 @@ class Dane_Glebowe:
             ("value", "mean"),
         ]
         try:
-            resp = requests.get(self.SOILGRIDS_URL, params=params, timeout=30)
+            resp = requests.get(self.SOILGRIDS_URL, params=params, timeout=20)
             resp.raise_for_status()
             layers = resp.json().get("properties", {}).get("layers", [])
         except Exception as err:
-            print(f"    (SoilGrids błąd HTTP: {err})")
-            return {"kategoria_gleby": "brak danych", "prochnica_proc": 0.0}
+            return {
+                "kategoria_gleby": None,
+                "prochnica_proc": None,
+                "zrodlo": "brak danych",
+                "ostrzezenie": f"Brak danych glebowych (serwer ISRIC SoilGrids chwilowo niedostępny: {err}).",
+            }
 
         wyniki = {}
         for layer in layers:
@@ -192,11 +345,17 @@ class Dane_Glebowe:
                 wyniki[nazwa] = sum(wartosci) / len(wartosci)
 
         if "clay" not in wyniki or "sand" not in wyniki:
-            return {"kategoria_gleby": "teren zabudowany / brak danych", "prochnica_proc": 0.0}
+            wynik = {
+                "kategoria_gleby": None,
+                "prochnica_proc": None,
+                "zrodlo": "ISRIC SoilGrids v2.0 (brak pokrycia w punkcie)",
+                "ostrzezenie": "Brak danych glebowych w SoilGrids dla tej lokalizacji (działka w strefie zabudowanej lub poza maską glebową).",
+            }
+            _BezpiecznyCache.zapisz(self.CACHE_FILE, klucz, wynik)
+            return wynik
 
         il = wyniki["clay"]
         piasek = wyniki["sand"]
-
         if il < 10 and piasek >= 75:
             kategoria = "bardzo lekka"
         elif il < 18:
@@ -206,74 +365,170 @@ class Dane_Glebowe:
         else:
             kategoria = "ciężka"
 
-        soc_g_kg = wyniki.get("soc", 0.0)
-        prochnica_proc = round((soc_g_kg / 10.0) * 1.724, 2)
+        prochnica_proc = None
+        ostrzezenie = None
+        if "soc" in wyniki:
+            prochnica_proc = round((wyniki["soc"] / 10.0) * 1.724, 2)
+        else:
+            ostrzezenie = "Brak danych o zawartości węgla organicznego (próchnicy) w SoilGrids dla tego punktu."
 
-        return {"kategoria_gleby": kategoria, "prochnica_proc": prochnica_proc}
+        wynik = {
+            "kategoria_gleby": kategoria,
+            "prochnica_proc": prochnica_proc,
+            "zrodlo": "ISRIC SoilGrids v2.0 (0–30 cm, rozdzielczość 250 m)",
+            "ostrzezenie": ostrzezenie,
+        }
+        _BezpiecznyCache.zapisz(self.CACHE_FILE, klucz, wynik)
+        return wynik
 
 
 class Dane_Hydrologiczne:
-    """Oblicza odległość w metrach od najbliższego cieku, rowu melioracyjnego lub zbiornika (Overpass OSM)."""
+    """Oblicza odległość [m] od najbliższego cieku, rowu lub zbiornika (OSM Map API v0.6 + fallback Overpass)."""
+    OSM_MAP_API = "https://api.openstreetmap.org/api/0.6/map.json"
     OVERPASS_URLS = [
-        "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
         "https://overpass-api.de/api/interpreter",
-        "https://overpass.kumi.systems/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter",
     ]
+    CACHE_FILE = "hydro_cache.json"
+    DOZWOLONE_CIEKI = {"river", "stream", "ditch", "drain", "canal"}
 
     def __init__(self, wspolrzedne: Tuple[float, float]):
         self.lat, self.lon = wspolrzedne
         self.to_2180 = Transformer.from_crs("EPSG:4326", "EPSG:2180", always_xy=True)
 
-    def pobierz_odleglosc_od_wody(self, promien_m: int = 2500) -> float:
+    def _dystans_z_osm_map_api(self, promien_m: int) -> Tuple[bool, Optional[float]]:
+        """Zwraca (czy_zapytanie_sie_udalo, dystans_m_lub_None)."""
+        d_lat = promien_m / 111_320.0
+        d_lon = promien_m / (111_320.0 * math.cos(math.radians(self.lat)))
+        bbox = f"{self.lon - d_lon:.6f},{self.lat - d_lat:.6f},{self.lon + d_lon:.6f},{self.lat + d_lat:.6f}"
+
+        headers = {"User-Agent": "HacknationAgroApp/1.0", "Accept": "application/json"}
+        resp = requests.get(self.OSM_MAP_API, params={"bbox": bbox}, headers=headers, timeout=10)
+        if resp.status_code != 200:
+            return False, None
+
+        elementy = resp.json().get("elements", [])
+        wezly = {el["id"]: (el["lon"], el["lat"]) for el in elementy if el.get("type") == "node"}
+
+        e0, n0 = self.to_2180.transform(self.lon, self.lat)
+        punkt_dzialki = Point(e0, n0)
+        min_dystans = None
+
+        for el in elementy:
+            if el.get("type") != "way":
+                continue
+            tags = el.get("tags", {})
+            if tags.get("natural") != "water" and tags.get("waterway") not in self.DOZWOLONE_CIEKI:
+                continue
+
+            punkty_2180 = [
+                self.to_2180.transform(*wezly[nid])
+                for nid in el.get("nodes", [])
+                if nid in wezly
+            ]
+            if not punkty_2180:
+                continue
+
+            geom = LineString(punkty_2180) if len(punkty_2180) >= 2 else Point(punkty_2180[0])
+            d = punkt_dzialki.distance(geom)
+            if min_dystans is None or d < min_dystans:
+                min_dystans = d
+
+        return True, (round(min_dystans, 1) if min_dystans is not None else None)
+
+    def _dystans_z_overpass(self, promien_m: int) -> Tuple[bool, Optional[float]]:
+        d_lat = promien_m / 111_320.0
+        d_lon = promien_m / (111_320.0 * math.cos(math.radians(self.lat)))
+        bbox = f"{self.lat - d_lat:.6f},{self.lon - d_lon:.6f},{self.lat + d_lat:.6f},{self.lon + d_lon:.6f}"
+
         query = f"""
-        [out:json][timeout:20];
+        [out:json][timeout:8][bbox:{bbox}];
         (
-          way["waterway"~"river|stream|ditch|drain|canal"](around:{promien_m},{self.lat},{self.lon});
-          way["natural"="water"](around:{promien_m},{self.lat},{self.lon});
+          way["waterway"];
+          way["natural"="water"];
         );
         out geom;
         """
         headers = {"User-Agent": "HacknationAgroApp/1.0"}
-        data = None
         for url in self.OVERPASS_URLS:
             try:
-                resp = requests.post(url, data={"data": query}, headers=headers, timeout=25)
+                resp = requests.post(url, data={"data": query}, headers=headers, timeout=10)
                 resp.raise_for_status()
                 data = resp.json()
-                break
-            except Exception as err:
-                print(f"    (Overpass {url} błąd: {err})")
+            except Exception:
                 continue
 
-        if not data or not data.get("elements"):
-            return float(promien_m)
+            e0, n0 = self.to_2180.transform(self.lon, self.lat)
+            punkt_dzialki = Point(e0, n0)
+            min_dystans = None
 
-        e0, n0 = self.to_2180.transform(self.lon, self.lat)
-        min_dystans = float(promien_m)
-
-        for el in data["elements"]:
-            for pt in el.get("geometry", []):
-                e, n = self.to_2180.transform(pt["lon"], pt["lat"])
-                d = math.hypot(e - e0, n - n0)
-                if d < min_dystans:
+            for el in data.get("elements", []):
+                tags = el.get("tags", {})
+                if tags.get("natural") != "water" and tags.get("waterway") not in self.DOZWOLONE_CIEKI:
+                    continue
+                punkty_2180 = [self.to_2180.transform(pt["lon"], pt["lat"]) for pt in el.get("geometry", [])]
+                if not punkty_2180:
+                    continue
+                geom = LineString(punkty_2180) if len(punkty_2180) >= 2 else Point(punkty_2180[0])
+                d = punkt_dzialki.distance(geom)
+                if min_dystans is None or d < min_dystans:
                     min_dystans = d
 
-        return round(min_dystans, 1)
+            return True, (round(min_dystans, 1) if min_dystans is not None else None)
 
+        return False, None
 
-if __name__ == "__main__":
-    # Nowy punkt testowy: pole rolne poza miastem
-    test_wsp = (52.1450, 21.6200)
-    print(f"Testuję dla punktu: {test_wsp}")
+    def pobierz_odleglosc_od_wody(self, promien_m: int = 2000) -> Dict[str, Any]:
+        klucz = f"v2_{round(self.lat, 4)}_{round(self.lon, 4)}_{promien_m}"
+        z_cache = _BezpiecznyCache.wczytaj(self.CACHE_FILE, klucz)
+        if z_cache is not None:
+            return z_cache
 
-    print("1. Rzeźba terenu (NMT GUGiK)...")
-    print("  ", Dane_RzezbyTerenu(test_wsp).pobierz_nachylenie_i_ekspozycje())
+        udalo_sie_osm = False
+        for r in (600, 1500):
+            try:
+                ok, d = self._dystans_z_osm_map_api(r)
+                if ok:
+                    udalo_sie_osm = True
+                    if d is not None:
+                        wynik = {
+                            "odl_od_wody_m": d,
+                            "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki)",
+                            "ostrzezenie": None,
+                        }
+                        _BezpiecznyCache.zapisz(self.CACHE_FILE, klucz, wynik)
+                        return wynik
+            except Exception:
+                continue
 
-    print("2. Satelita (Sentinel-2 Earth Search)...")
-    print("  ", Dane_Satelitarne(test_wsp).pobierz_ndvi_i_ndmi())
+        ok_ov, d_ov = self._dystans_z_overpass(promien_m)
+        if ok_ov:
+            if d_ov is not None:
+                wynik = {
+                    "odl_od_wody_m": d_ov,
+                    "zrodlo": "OpenStreetMap Overpass API (cieki, rowy melioracyjne, zbiorniki)",
+                    "ostrzezenie": None,
+                }
+            else:
+                wynik = {
+                    "odl_od_wody_m": None,
+                    "zrodlo": "OpenStreetMap Overpass API",
+                    "ostrzezenie": f"Brak zinwentaryzowanych cieków, rowów lub zbiorników wodnych w promieniu {promien_m} m.",
+                }
+            _BezpiecznyCache.zapisz(self.CACHE_FILE, klucz, wynik)
+            return wynik
 
-    print("3. Gleba (ISRIC SoilGrids)...")
-    print("  ", Dane_Glebowe(test_wsp).pobierz_glebe())
+        if udalo_sie_osm:
+            wynik = {
+                "odl_od_wody_m": None,
+                "zrodlo": "OpenStreetMap Map API v0.6",
+                "ostrzezenie": "Brak zinwentaryzowanych cieków, rowów lub zbiorników wodnych w promieniu 1500 m.",
+            }
+            _BezpiecznyCache.zapisz(self.CACHE_FILE, klucz, wynik)
+            return wynik
 
-    print("4. Hydrologia (Overpass OSM)...")
-    print("  ", Dane_Hydrologiczne(test_wsp).pobierz_odleglosc_od_wody(), "m")
+        return {
+            "odl_od_wody_m": None,
+            "zrodlo": "brak danych",
+            "ostrzezenie": "Brak danych hydrologicznych (serwery OpenStreetMap chwilowo niedostępne).",
+        }

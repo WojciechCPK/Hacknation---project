@@ -1,0 +1,18 @@
+{
+  "52.172_21.5899_2000": 19.9,
+  "v2_52.172_21.5899_2000": {
+    "odl_od_wody_m": 19.9,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki)",
+    "ostrzezenie": null
+  },
+  "v2_52.145_21.62_2000": {
+    "odl_od_wody_m": 187.7,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki)",
+    "ostrzezenie": null
+  },
+  "v2_52.1451_21.62_2000": {
+    "odl_od_wody_m": 195.8,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki)",
+    "ostrzezenie": null
+  }
+}
