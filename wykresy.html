@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Raport wodny działki: 040301_2.0005.142/2</title>
+    <style>
+        html { scroll-behavior: smooth; font-family: system-ui, -apple-system, sans-serif; background: #f4f6f8; color: #1e293b; }
+        body { margin: 0; display: flex; }
+        nav { width: 260px; position: fixed; height: 100vh; background: #fff; border-right: 1px solid #e2e8f0; padding: 24px; box-sizing: border-box; overflow-y: auto; display: flex; flex-direction: column; justify-content: space-between; }
+        nav h3 { margin-top: 0; font-size: 1rem; color: #0f172a; }
+        nav ul { list-style: none; padding: 0; margin: 0; }
+        nav li { margin-bottom: 12px; }
+        nav a { text-decoration: none; color: #475569; font-weight: 500; font-size: 0.92rem; }
+        nav a:hover { color: #2563eb; }
+        .print-btn { width: 100%; padding: 10px 14px; background: #2563eb; color: #fff; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; margin-top: 20px; }
+        .print-btn:hover { background: #1d4ed8; }
+
+        main { margin-left: 260px; padding: 36px 40px; max-width: 960px; width: 100%; box-sizing: border-box; }
+        h1 { margin: 0 0 8px 0; font-size: 1.75rem; color: #0f172a; }
+        .meta-line { color: #64748b; font-size: 0.95rem; margin: 0 0 24px 0; }
+        .badge-status { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 700; background: #fee2e2; color: #b91c1c; vertical-align: middle; margin-left: 10px; }
+
+        .report-card { background: #fff; padding: 28px 32px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); margin-bottom: 32px; }
+        .report-card h2 { margin-top: 0; font-size: 1.3rem; color: #0f172a; }
+        .report-card h3 { margin: 22px 0 8px 0; font-size: 1rem; color: #334155; }
+        .subtitle { color: #64748b; margin-top: -8px; margin-bottom: 18px; font-size: 0.95rem; }
+        .axes-info { font-size: 0.85rem; color: #64748b; margin-bottom: 14px; }
+
+        /* Kafelki wskaźników Etapu 1 */
+        .kpi-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 20px; }
+        .kpi-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 16px; }
+        .kpi-label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.03em; color: #64748b; margin-bottom: 4px; }
+        .kpi-val { font-size: 1.05rem; font-weight: 700; color: #0f172a; }
+        .kpi-sub { font-size: 0.8rem; color: #475569; margin-top: 3px; }
+
+        /* Rady i rekomendacje */
+        .advice { padding: 14px 18px; border-radius: 8px; margin-top: 14px; border-left: 4px solid #3b82f6; background: #eff6ff; }
+        .advice-warning { border-color: #f59e0b; background: #fffbeb; }
+        .advice-success { border-color: #10b981; background: #ecfdf5; }
+        .advice-danger { border-color: #ef4444; background: #fef2f2; }
+        .advice p { margin: 5px 0 0 0; font-size: 0.93rem; line-height: 1.5; }
+
+        /* Źródła i ograniczenia */
+        .sources-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; font-size: 0.88rem; color: #475569; }
+        .sources-grid ul { padding-left: 18px; margin: 6px 0 0 0; }
+        .sources-grid li { margin-bottom: 6px; line-height: 1.4; }
+
+        /* Responsywność (mobile) */
+        @media (max-width: 860px) {
+            body { flex-direction: column; }
+            nav { position: static; width: 100%; height: auto; border-right: none; border-bottom: 1px solid #e2e8f0; padding: 16px 20px; }
+            main { margin-left: 0; padding: 20px; }
+            .kpi-grid, .sources-grid { grid-template-columns: 1fr; }
+        }
+
+        /* Wydruk / PDF */
+        @media print {
+            nav, .print-btn { display: none !important; }
+            main { margin-left: 0; padding: 0; max-width: 100%; }
+            .report-card { box-shadow: none; border: 1px solid #cbd5e1; break-inside: avoid; margin-bottom: 20px; }
+        }
+    </style>
+</head>
+<body>
+    <nav>
+        <div>
+            <h3>Spis treści</h3>
+            <ul>
+                <li><a href="#ocena-wilgotnosci">1. Ocena wilgotności i podatności</a></li>
+                <li><a href="#retencja-i-agrotechnika">2. Retencja i agrotechnika</a></li>
+                <li><a href="#nawadnianie">3. Rekomendacja nawadniania</a></li>
+                <li><a href="#zrodla-i-ograniczenia">4. Źródła danych i ograniczenia</a></li>
+            </ul>
+        </div>
+        <button class="print-btn" onclick="window.print()">Drukuj / Zapisz PDF</button>
+    </nav>
+
+    <main>
+        <!-- parcel_id, drought_risk_level -->
+        <h1>
+            Działka 040301_2.0005.142/2
+            <span class="badge-status">Wysokie ryzyko suszy</span>
+        </h1>
+        <!-- crop_type, crop_group, analysis_date -->
+        <p class="meta-line">
+            Uprawa: <strong>Kukurydza</strong> &nbsp;|&nbsp;
+            Grupa upraw: <strong>Rośliny rolnicze – zbożowe</strong> &nbsp;|&nbsp;
+            Data analizy: <strong>15.06.2026</strong>
+        </p>
+
+        <!-- ETAP 1: OCENA STANU WILGOTNOŚCI I PODATNOŚCI HISTORYCZNEJ -->
+        <section id="ocena-wilgotnosci" class="report-card">
+            <h2>1. Ocena stanu wilgotności i podatności historycznej</h2>
+            <p class="subtitle">Diagnoza sytuacji wodnej działki na podstawie bilansu z ostatnich 60 dni i 10-letniego tła historycznego.</p>
+
+            <div class="kpi-grid">
+                <!-- drought_risk_level -->
+                <div class="kpi-box">
+                    <div class="kpi-label">Poziom ryzyka suszy</div>
+                    <div class="kpi-val" style="color:#dc2626;">Wysokie ryzyko suszy</div>
+                    <div class="kpi-sub">Uprawa: Kukurydza (Rośliny rolnicze – zbożowe)</div>
+                </div>
+                <!-- historical_vulnerability -->
+                <div class="kpi-box">
+                    <div class="kpi-label">Podatność historyczna (10 lat)</div>
+                    <div class="kpi-val">Wysoka podatność na niedobory wody</div>
+                    <div class="kpi-sub">Powtarzające się deficyty opadów w okresie wegetacyjnym</div>
+                </div>
+                <!-- water_balance_60d_mm -->
+                <div class="kpi-box">
+                    <div class="kpi-label">Bilans wodny (ostatnie 60 dni)</div>
+                    <div class="kpi-val" style="color:#dc2626;">−158,0 mm</div>
+                    <div class="kpi-sub">Różnica sumy opadów i ewapotranspiracji (P − ET₀)</div>
+                </div>
+                <!-- historical_balance_diff_mm -->
+                <div class="kpi-box">
+                    <div class="kpi-label">Odchylenie od normy 10-letniej</div>
+                    <div class="kpi-val" style="color:#dc2626;">−92,0 mm</div>
+                    <div class="kpi-sub">Bilans głębszy od średniej wieloletniej (−66,0 mm)</div>
+                </div>
+            </div>
+
+            <!-- Wykres wyliczony wyłącznie z water_balance_60d_mm i historical_balance_diff_mm -->
+            <div class="axes-info">
+                Porównanie: <strong>Bilans wodny 60 dni (−158,0 mm)</strong> vs <strong>Średnia 10-letnia (−66,0 mm)</strong> | Odchylenie: <strong>−92,0 mm</strong>
+            </div>
+            <div class="chart-wrapper">
+                <svg viewBox="0 0 760 155" width="100%" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px;">
+                    <!-- Siatka pionowa (od -200 do 0 mm) -->
+                    <g stroke="#e2e8f0" stroke-width="1">
+                        <line x1="220" y1="22" x2="220" y2="122"/>
+                        <line x1="340" y1="22" x2="340" y2="122"/>
+                        <line x1="460" y1="22" x2="460" y2="122"/>
+                        <line x1="580" y1="22" x2="580" y2="122"/>
+                    </g>
+                    <!-- Linia zera -->
+                    <line x1="700" y1="20" x2="700" y2="125" stroke="#64748b" stroke-width="1.5"/>
+
+                    <!-- Etykiety osi -->
+                    <g font-size="11" fill="#64748b" text-anchor="middle">
+                        <text x="220" y="142">−200 mm</text>
+                        <text x="340" y="142">−150 mm</text>
+                        <text x="460" y="142">−100 mm</text>
+                        <text x="580" y="142">−50 mm</text>
+                        <text x="700" y="142">0 mm</text>
+                    </g>
+
+                    <!-- Pasek: Bilans 60 dni (-158 mm -> szer. 379px) -->
+                    <text x="205" y="55" font-size="12" font-weight="600" fill="#1e293b" text-anchor="end">Bilans z 60 dni</text>
+                    <rect x="321" y="36" width="379" height="28" fill="#ef4444" rx="4"/>
+                    <text x="331" y="54" font-size="11.5" font-weight="700" fill="#ffffff">−158,0 mm</text>
+
+                    <!-- Pasek: Średnia 10-letnia (-66 mm -> szer. 158px) -->
+                    <text x="205" y="101" font-size="12" font-weight="600" fill="#1e293b" text-anchor="end">Norma 10-letnia</text>
+                    <rect x="542" y="82" width="158" height="28" fill="#64748b" rx="4"/>
+                    <text x="552" y="100" font-size="11.5" font-weight="700" fill="#ffffff">−66,0 mm</text>
+                </svg>
+            </div>
+
+            <!-- status_justifications -->
+            <h3>Uzasadnienie oceny stanu wilgotności</h3>
+            <div class="advice advice-danger">
+                <strong>Uzasadnienie #1</strong>
+                <p>Bilans wodny z ostatnich 60 dni wyniósł −158,0 mm, czyli o 92,0 mm mniej niż wieloletnia norma dla tej działki i okresu wegetacyjnego.</p>
+            </div>
+            <div class="advice advice-danger">
+                <strong>Uzasadnienie #2</strong>
+                <p>Wskaźnik satelitarny uwilgotnienia roślinności (NDMI) spadł poniżej progu stresu wodnego dla kukurydzy, potwierdzając narastający deficyt wilgoci w strefie korzeniowej.</p>
+            </div>
+            <div class="advice advice-danger">
+                <strong>Uzasadnienie #3</strong>
+                <p>Gleba lekka o niskiej zdolności retencyjnej oraz południowo-zachodnia ekspozycja stoku przyspieszają utratę wody z warstwy ornej.</p>
+            </div>
+        </section>
+
+        <!-- ETAP 2: REKOMENDACJE RETENCYJNE I AGROTECHNICZNE -->
+        <section id="retencja-i-agrotechnika" class="report-card">
+            <h2>2. Rekomendacje retencyjne i agrotechniczne</h2>
+            <p class="subtitle">Zalecenia wynikające bezpośrednio z oceny stanu wilgotności oraz warunków lokalnych działki.</p>
+
+            <!-- retention_recommendations -->
+            <h3>Rekomendacje retencyjne</h3>
+            <div class="advice advice-warning">
+                <strong>Rekomendacja retencyjna #1</strong>
+                <p>W otoczeniu działki występują warunki do spowolnienia odpływu wód opadowych — warto rozważyć okresowe piętrzenie wody (zastawki) w pobliskim rowie melioracyjnym w okresie wiosennym.</p>
+            </div>
+            <div class="advice advice-warning">
+                <strong>Rekomendacja retencyjna #2</strong>
+                <p>Wskazane jest utrzymanie zadarnionego pasa buforowego na dolnej krawędzi działki w celu ograniczenia spływu powierzchniowego po intensywnych opadach.</p>
+            </div>
+
+            <!-- agrotech_recommendations -->
+            <h3>Rekomendacje agrotechniczne</h3>
+            <div class="advice advice-success">
+                <strong>Rekomendacja agrotechniczna #1</strong>
+                <p>Po zbiorach kukurydzy zaleca się pozostawienie rozdrobnionych resztek pożniwnych (mulczowanie) oraz ograniczenie głębokiej orki na rzecz uprawy uproszczonej w celu zmniejszenia parowania gleby.</p>
+            </div>
+            <div class="advice advice-success">
+                <strong>Rekomendacja agrotechniczna #2</strong>
+                <p>W celu długofalowego zwiększenia pojemności wodnej gleby lekkiej warto wprowadzić międzyplony ścierniskowe lub ozime, które poprawiają zawartość próchnicy i strukturę warstwy ornej.</p>
+            </div>
+        </section>
+
+        <!-- ETAP 3: REKOMENDACJE NAWADNIANIA -->
+        <section id="nawadnianie" class="report-card">
+            <h2>3. Rekomendacja nawadniania (opcjonalna)</h2>
+            <p class="subtitle">Wskazówki dotyczące zasadności, terminu i sposobu nawadniania dla wybranej uprawy.</p>
+
+            <!-- irrigation_recommendation -->
+            <div class="advice advice-info">
+                <strong>Zalecenie nawadniania</strong>
+                <p>Kukurydza zbliża się do fazy krytycznego zapotrzebowania na wodę, a prognoza krótkoterminowa nie zapowiada istotnych opadów. Jeśli gospodarstwo dysponuje infrastrukturą nawadniającą, zasadna jest dawka 20–25 mm w ciągu najbliższych 5 dni, wykonywana wieczorem lub wczesnym rankiem w celu ograniczenia strat z parowania.</p>
+            </div>
+        </section>
+
+        <!-- METADANE I OGRANICZENIA (WYMÓG 3.3.5 KOWR) -->
+        <section id="zrodla-i-ograniczenia" class="report-card">
+            <h2>4. Źródła danych oraz ograniczenia i niepewność raportu</h2>
+            <div class="sources-grid">
+                <!-- data_sources_used -->
+                <div>
+                    <strong>Wykorzystane źródła danych (stan na: 15.06.2026)</strong>
+                    <ul>
+                        <li>GUGiK ULDK (EGiB) oraz NMT Geoportal – geometria działki, nachylenie i ekspozycja terenu.</li>
+                        <li>Open-Meteo / IMGW-PIB – suma opadów, ewapotranspiracja ET₀ (seria 10-letnia) oraz prognoza opadów.</li>
+                        <li>Sentinel-2 L2A (Copernicus Data Space / Earth Search) – wskaźniki satelitarne NDMI i NDVI.</li>
+                        <li>ISRIC SoilGrids / IUNG-PIB oraz Hydroportal ISOK – parametry glebowe i odległości od sieci wodnej.</li>
+                    </ul>
+                </div>
+                <!-- limitations_and_uncertainty -->
+                <div>
+                    <strong>Ograniczenia i poziom niepewności</strong>
+                    <ul>
+                        <li>Ostatnie bezchmurne zobrazowanie satelitarne Sentinel-2 pochodzi sprzed 4 dni; wartości na dzień analizy obarczone są niepewnością interpolacji.</li>
+                        <li>Parametry glebowe pochodzą z map referencyjnych (siatka 250 m) i mają charakter szacunkowy – zaleca się ich weryfikację badaniem gleby.</li>
+                        <li>Raport nie uwzględnia lokalnego drenażu podziemnego, indywidualnej historii nawożenia ani aktualnej drożności rowów melioracyjnych.</li>
+                    </ul>
+                </div>
+            </div>
+        </section>
+    </main>
+</body>
+</html>
