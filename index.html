@@ -32,6 +32,8 @@
         .export-btn:hover:not(:disabled) { background: #15803d; }
         .card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 0.75rem 1rem; margin-bottom: 0.75rem; }
         .card .crop-line { margin-top: 0.25rem; color: #0f766e; font-weight: 500; }
+        .analyze-link { display: inline-block; margin-top: 0.5rem; padding: 0.35rem 0.8rem; background: #2563eb; color: #fff; border-radius: 4px; text-decoration: none; font-size: 0.85rem; font-weight: 600; }
+        .analyze-link:hover { background: #1d4ed8; }
         .card code { display: block; margin-top: 0.5rem; font-size: 0.8rem; color: #475569; word-break: break-all; }
     </style>
 </head>
@@ -89,6 +91,7 @@
 from dataclasses import dataclass
 from html import escape
 import json
+from urllib.parse import urlencode
 import re
 from pyodide.ffi import create_once_callable, create_proxy, to_js
 from pyscript import document, when, window
@@ -495,6 +498,7 @@ def render_addresses() -> None:
         f"<strong>{escape(str(addr.get('idx', '')))}</strong>"
         f'<div class="crop-line">Plon: {escape(str(addr.get("plon", "")))}</div>'
         + (f"<code>{escape(str(addr['adres']))}</code>" if addr.get("adres") else "")
+        + f'<a class="analyze-link" href="wykresy.html?{escape(urlencode({"teryt": addr.get("idx", ""), "uprawa": addr.get("plon", "")}))}">Analizuj →</a>'
         + "</div>"
         for addr in saved_addresses
     ]

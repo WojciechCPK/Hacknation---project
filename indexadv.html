@@ -257,6 +257,8 @@
             border-bottom: 1px solid #eee;
             font-size: 14px;
         }
+        .analyze-link { margin-left: auto; margin-right: 8px; padding: 6px 12px; background: #2563eb; color: #fff; border-radius: 6px; text-decoration: none; font-size: 0.85rem; font-weight: 600; white-space: nowrap; }
+        .analyze-link:hover { background: #1d4ed8; }
         #saved-list li button {
             padding: 4px 10px;
             font-size: 12px;
@@ -1015,14 +1017,13 @@
             }
 
             async function fetchParcelFromULDK(lat, lng) {
-                const url =
-                    `https://uldk.gugik.gov.pl/?request=GetParcelByXY` +
-                    `&xy=${lng},${lat},4326` +
-                    `&result=id,voivodeship,county,commune,region,parcel`;
+                // przez nasz serwer (/api/uldk/punkt), a nie prosto do GUGiK - przeglądarka bywa blokowana
+                const url = `/api/uldk/punkt?lat=${lat}&lon=${lng}`;
 
-                const res = await fetch(url);
+                const res = await fetch(url, { cache: "no-store" });
                 if (!res.ok) {
-                    throw new Error("HTTP " + res.status);
+                    const body = await res.json().catch(() => ({}));
+                    throw new Error(body.detail || "HTTP " + res.status);
                 }
 
                 const text = (await res.text()).trim();
@@ -1289,7 +1290,13 @@
                         renderList();
                     });
 
+                    const analyzeLink = document.createElement("a");
+                    analyzeLink.className = "analyze-link";
+                    analyzeLink.textContent = "Analizuj →";
+                    analyzeLink.href = "wykresy.html?" + new URLSearchParams({ teryt: item.parcel_id, uprawa: item.crop });
+
                     li.appendChild(text);
+                    li.appendChild(analyzeLink);
                     li.appendChild(removeBtn);
                     savedListEl.appendChild(li);
                 });
