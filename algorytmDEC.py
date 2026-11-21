@@ -462,5 +462,5 @@ class WaterDecisionEngine:
         # KROK 3: Rekomendacje dotyczące nawadniania dopasowane do gatunku
         self._step3_generate_irrigation_advice(data, report, risk_score, crop_profile)
 
-        # KROK 4: Transparentne raportowanie ograniczeń i braków danych
+        # KROK 4: Transparentne raportowanie ograniczeń i braków danych.
         self

@@ -370,7 +370,7 @@
             const TILE_SIZE = 256;
             const MIN_ZOOM = 2;
             const MAX_ZOOM = 18;
-            const STORAGE_KEY = "saved_parcels_crops_v2";
+            const API_ADRESY = "/api/adresy"; // wspólny plik z listą na serwerze (też dla index.html)
 
             const POLAND_BOUNDS = {
                 minLat: 49.0,
@@ -628,7 +628,8 @@
             let pinCoords = null;
             let currentParcelId = null;
             let activeLookupId = 0;
-            let savedLocations = loadFromStorage();
+            let savedLocations = [];
+            let listLoaded = false;
             const renderedTiles = new Map();
 
             // Elementy DOM
@@ -1175,8 +1176,12 @@
                 }
             }
 
-            addBtn.addEventListener("click", () => {
+            addBtn.addEventListener("click", async () => {
                 if (!currentParcelId) return;
+                if (!listLoaded) {
+                    setStatus("Lista jeszcze się wczytuje – spróbuj za chwilę.", "#dc2626");
+                    return;
+                }
                 const crop = getValidatedCrop();
                 if (!crop) return;
 
@@ -1189,10 +1194,14 @@
                 };
 
                 savedLocations.push(entry);
-                saveToStorage();
                 renderList();
-                plonInput.value = "";
-                setStatus(`Dodano: ${entry.parcel_id} | ${entry.crop}`, "#0f766e");
+                if (await saveToServer()) {
+                    plonInput.value = "";
+                    setStatus(`Dodano: ${entry.parcel_id} | ${entry.crop}`, "#0f766e");
+                } else {
+                    savedLocations.pop();
+                    renderList();
+                }
             });
 
             copyBtn.addEventListener("click", async () => {
@@ -1240,11 +1249,17 @@
                 triggerDownload("zapisane_adresy.py", content, "text/x-python;charset=utf-8");
             });
 
-            clearBtn.addEventListener("click", () => {
+            clearBtn.addEventListener("click", async () => {
+                if (!listLoaded) return;
+                const backup = savedLocations;
                 savedLocations = [];
-                saveToStorage();
                 renderList();
-                setStatus("Wyczyszczono listę.", "#64748b");
+                if (await saveToServer()) {
+                    setStatus("Wyczyszczono listę.", "#64748b");
+                } else {
+                    savedLocations = backup;
+                    renderList();
+                }
             });
 
             function renderList() {
@@ -1283,10 +1298,13 @@
                     removeBtn.type = "button";
                     removeBtn.textContent = "Usuń";
                     removeBtn.className = "danger";
-                    removeBtn.addEventListener("click", () => {
-                        savedLocations.splice(index, 1);
-                        saveToStorage();
+                    removeBtn.addEventListener("click", async () => {
+                        const [removed] = savedLocations.splice(index, 1);
                         renderList();
+                        if (!(await saveToServer())) {
+                            savedLocations.splice(index, 0, removed);
+                            renderList();
+                        }
                     });
 
                     li.appendChild(text);
@@ -1312,24 +1330,64 @@
                 statusEl.textContent = message;
             }
 
-            function saveToStorage() {
-                try {
-                    localStorage.setItem(STORAGE_KEY, JSON.stringify(savedLocations));
-                } catch (_) {}
+            // Format w pliku na serwerze: {idx, plon, adres, lat, lng} - wspólny z index.html
+            function fromServer(item) {
+                return {
+                    parcel_id: item.idx,
+                    crop: item.plon,
+                    address: item.adres || "",
+                    lat: item.lat ?? null,
+                    lng: item.lng ?? null
+                };
             }
 
-            function loadFromStorage() {
+            function toServer(item) {
+                return {
+                    idx: item.parcel_id,
+                    plon: item.crop,
+                    adres: item.address || "",
+                    lat: item.lat ?? null,
+                    lng: item.lng ?? null
+                };
+            }
+
+            async function loadFromServer() {
                 try {
-                    const raw = localStorage.getItem(STORAGE_KEY);
-                    return raw ? JSON.parse(raw) : [];
+                    const res = await fetch(API_ADRESY, { cache: "no-store" });
+                    if (!res.ok) throw new Error(res.status);
+                    const data = await res.json();
+                    savedLocations = Array.isArray(data) ? data.map(fromServer) : [];
+                    listLoaded = true;
                 } catch (_) {
-                    return [];
+                    setStatus("Nie udało się wczytać zapisanych działek z serwera.", "#dc2626");
+                }
+                renderList();
+            }
+
+            async function saveToServer() {
+                try {
+                    const res = await fetch(API_ADRESY, {
+                        method: "PUT",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(savedLocations.map(toServer))
+                    });
+                    if (!res.ok) throw new Error(res.status);
+                    return true;
+                } catch (_) {
+                    setStatus("Nie udało się zapisać na serwerze – spróbuj ponownie.", "#dc2626");
+                    return false;
                 }
             }
+
+            // Powrót strzałką "wstecz" z pamięci przeglądarki -> odśwież listę z serwera
+            window.addEventListener("pageshow", (event) => {
+                if (event.persisted) loadFromServer();
+            });
 
             // Start aplikacji
             populateCropDatalist();
             renderList();
+            loadFromServer();
             renderMap();
         })();
     </script>
