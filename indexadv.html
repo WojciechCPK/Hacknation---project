@@ -248,6 +248,10 @@
             padding: 0;
             margin: 12px 0 0 0;
         }
+        .badge.date {
+            background: #fef3c7;
+            color: #92400e;
+        }
         #saved-list li {
             display: flex;
             justify-content: space-between;
@@ -257,6 +261,8 @@
             border-bottom: 1px solid #eee;
             font-size: 14px;
         }
+        .analyze-link { margin-left: auto; margin-right: 8px; padding: 6px 12px; background: #2563eb; color: #fff; border-radius: 6px; text-decoration: none; font-size: 0.85rem; font-weight: 600; white-space: nowrap; }
+        .analyze-link:hover { background: #1d4ed8; }
         #saved-list li button {
             padding: 4px 10px;
             font-size: 12px;
@@ -302,8 +308,8 @@
         <div class="layer-switcher">
             <label for="provider-select">Mapa: </label>
             <select id="provider-select">
+                <option value="esri_street" selected>Esri Ulice</option>
                 <option value="carto">CARTO (OpenStreetMap)</option>
-                <option value="esri_street">Esri Ulice</option>
                 <option value="esri_sat">Esri Satelita</option>
                 <option value="osm">OpenStreetMap</option>
             </select>
@@ -348,11 +354,23 @@
             </span>
         </label>
 
+        <label class="crop-label">
+            Data
+            <input
+                id="data"
+                type="date"
+                required
+            >
+            <span class="hint">
+                Wybierz lub wpisz datę (format DD-MM-RRRR).
+            </span>
+        </label>
+
         <p id="error-msg" class="error" role="alert"></p>
 
         <div class="actions">
-            <button id="add-btn" type="button" disabled>Dodaj działkę i plon do listy</button>
-            <button id="copy-btn" type="button" class="secondary" disabled>Kopiuj ID działki i plon</button>
+            <button id="add-btn" type="button" disabled>Dodaj działkę, plon i datę do listy</button>
+            <button id="copy-btn" type="button" class="secondary" disabled>Kopiuj ID działki, plon i datę</button>
         </div>
         <div id="status"></div>
     </div>
@@ -370,7 +388,7 @@
             const TILE_SIZE = 256;
             const MIN_ZOOM = 2;
             const MAX_ZOOM = 18;
-            const API_ADRESY = "/api/adresy"; // wspólny plik z listą na serwerze (też dla index.html)
+            const STORAGE_KEY = "dzialki_sesja"; // sessionStorage: wspólne z index.html, tylko dla tej karty
 
             const POLAND_BOUNDS = {
                 minLat: 49.0,
@@ -614,13 +632,13 @@
                 }
             };
 
-            const FALLBACK_ORDER = ["carto", "esri_street", "osm"];
+            const FALLBACK_ORDER = ["esri_street", "osm", "carto"]; // CARTO wymaga teraz klucza API
 
             // Stan mapy (start: Polska / Warszawa)
             let centerLat = 52.2297;
             let centerLng = 21.0122;
             let zoom = 12;
-            let currentProvider = "carto";
+            let currentProvider = "esri_street";
             let manualProviderSelected = false;
             let tileFailCount = 0;
             let tileSuccessCount = 0;
@@ -629,7 +647,6 @@
             let currentParcelId = null;
             let activeLookupId = 0;
             let savedLocations = [];
-            let listLoaded = false;
             const renderedTiles = new Map();
 
             // Elementy DOM
@@ -650,6 +667,7 @@
             const plonInput = document.getElementById("plon");
             const cropDatalist = document.getElementById("kr-crops");
             const errorMsg = document.getElementById("error-msg");
+            const dataInput = document.getElementById("data");
 
             const statusEl = document.getElementById("status");
             const addBtn = document.getElementById("add-btn");
@@ -657,6 +675,10 @@
             const downloadPyBtn = document.getElementById("download-py-btn");
             const clearBtn = document.getElementById("clear-btn");
             const savedListEl = document.getElementById("saved-list");
+
+            dataInput.addEventListener("input", () => {
+                errorMsg.textContent = "";
+            });
 
             // --- Datalist i walidacja plonu ---
 
@@ -1016,14 +1038,13 @@
             }
 
             async function fetchParcelFromULDK(lat, lng) {
-                const url =
-                    `https://uldk.gugik.gov.pl/?request=GetParcelByXY` +
-                    `&xy=${lng},${lat},4326` +
-                    `&result=id,voivodeship,county,commune,region,parcel`;
+                // przez nasz serwer (/api/uldk/punkt), a nie prosto do GUGiK - przeglądarka bywa blokowana
+                const url = `/api/uldk/punkt?lat=${lat}&lon=${lng}`;
 
-                const res = await fetch(url);
+                const res = await fetch(url, { cache: "no-store" });
                 if (!res.ok) {
-                    throw new Error("HTTP " + res.status);
+                    const body = await res.json().catch(() => ({}));
+                    throw new Error(body.detail || "HTTP " + res.status);
                 }
 
                 const text = (await res.text()).trim();
@@ -1176,32 +1197,55 @@
                 }
             }
 
-            addBtn.addEventListener("click", async () => {
-                if (!currentParcelId) return;
-                if (!listLoaded) {
-                    setStatus("Lista jeszcze się wczytuje – spróbuj za chwilę.", "#dc2626");
-                    return;
+            function getValidatedDate() {
+                errorMsg.textContent = "";
+                const raw = dataInput.value.trim();
+                if (!raw) {
+                    errorMsg.textContent = "Podaj datę.";
+                    dataInput.focus();
+                    return null;
                 }
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+                    errorMsg.textContent = "Niepoprawny format daty. Wymagany format to RRRR-MM-DD.";
+                    dataInput.focus();
+                    return null;
+                }
+                const [year, month, day] = raw.split("-").map(Number);
+                const parsed = new Date(Date.UTC(year, month - 1, day));
+                if (
+                    parsed.getUTCFullYear() !== year ||
+                    parsed.getUTCMonth() !== month - 1 ||
+                    parsed.getUTCDate() !== day
+                ) {
+                    errorMsg.textContent = "Podana data jest niepoprawna.";
+                    dataInput.focus();
+                    return null;
+                }
+                return raw;
+            }
+
+            addBtn.addEventListener("click", () => {
+                if (!currentParcelId) return;
                 const crop = getValidatedCrop();
                 if (!crop) return;
+                const dateValue = getValidatedDate();
+                if (!dateValue) return;
 
                 const entry = {
                     parcel_id: currentParcelId,
                     crop: crop,
+                    date: dateValue,
                     address: addressInput.value.trim(),
                     lat: pinCoords ? pinCoords.lat : null,
                     lng: pinCoords ? pinCoords.lng : null
                 };
 
                 savedLocations.push(entry);
+                saveToSession();
                 renderList();
-                if (await saveToServer()) {
-                    plonInput.value = "";
-                    setStatus(`Dodano: ${entry.parcel_id} | ${entry.crop}`, "#0f766e");
-                } else {
-                    savedLocations.pop();
-                    renderList();
-                }
+                plonInput.value = "";
+                dataInput.value = "";
+                setStatus(`Dodano: ${entry.parcel_id} | ${entry.crop} | ${entry.date}`, "#0f766e");
             });
 
             copyBtn.addEventListener("click", async () => {
@@ -1209,7 +1253,9 @@
                 const crop = getValidatedCrop();
                 if (!crop) return;
 
-                const line = `Address(idx=${pySingleQuoted(currentParcelId)}, plon=${pySingleQuoted(crop)})`;
+                const dateValue = getValidatedDate();
+                if (!dateValue) return;
+                const line = `Address(idx=${pySingleQuoted(currentParcelId)}, plon=${pySingleQuoted(crop)}, data=${pySingleQuoted(dateValue)})`;
                 try {
                     await navigator.clipboard.writeText(line);
                     setStatus("Skopiowano do schowka: " + line, "#0f766e");
@@ -1222,7 +1268,8 @@
                 const lines = savedLocations.map((item) => {
                     const idx = pySingleQuoted(item.parcel_id);
                     const plon = pySingleQuoted(item.crop);
-                    return `    Address(idx=${idx}, plon=${plon}),`;
+                    const data = pySingleQuoted(item.date || "");
+                    return `    Address(idx=${idx}, plon=${plon}, data=${data}),`;
                 });
 
                 const content = [
@@ -1233,6 +1280,7 @@
                     "class Address:",
                     "    idx: str",
                     "    plon: str",
+                    "    data: str",
                     "",
                     "",
                     "saved_addresses: list[Address] = [",
@@ -1249,17 +1297,11 @@
                 triggerDownload("zapisane_adresy.py", content, "text/x-python;charset=utf-8");
             });
 
-            clearBtn.addEventListener("click", async () => {
-                if (!listLoaded) return;
-                const backup = savedLocations;
+            clearBtn.addEventListener("click", () => {
                 savedLocations = [];
+                saveToSession();
                 renderList();
-                if (await saveToServer()) {
-                    setStatus("Wyczyszczono listę.", "#64748b");
-                } else {
-                    savedLocations = backup;
-                    renderList();
-                }
+                setStatus("Wyczyszczono listę.", "#64748b");
             });
 
             function renderList() {
@@ -1270,7 +1312,7 @@
                 savedListEl.innerHTML = "";
                 if (!hasItems) {
                     savedListEl.innerHTML =
-                        '<li class="empty-note">Brak zapisanych wpisów. Wybierz punkt w Polsce, wpisz lub wybierz plon i kliknij „Dodaj działkę i plon do listy”.</li>';
+                        '<li class="empty-note">Brak zapisanych wpisów. Wybierz punkt w Polsce, wpisz lub wybierz plon i podaj datę i kliknij „Dodaj działkę, plon i datę do listy”.</li>';
                     return;
                 }
 
@@ -1292,22 +1334,34 @@
                     text.appendChild(idxSpan);
                     text.appendChild(parcelBadge);
                     text.appendChild(cropBadge);
+
+                    if (item.date) {
+                        const dateBadge = document.createElement("span");
+                        dateBadge.className = "badge date";
+                        dateBadge.textContent = item.date;
+                        text.appendChild(dateBadge);
+                    }
                     text.appendChild(addrText);
 
                     const removeBtn = document.createElement("button");
                     removeBtn.type = "button";
                     removeBtn.textContent = "Usuń";
                     removeBtn.className = "danger";
-                    removeBtn.addEventListener("click", async () => {
-                        const [removed] = savedLocations.splice(index, 1);
+                    removeBtn.addEventListener("click", () => {
+                        savedLocations.splice(index, 1);
+                        saveToSession();
                         renderList();
-                        if (!(await saveToServer())) {
-                            savedLocations.splice(index, 0, removed);
-                            renderList();
-                        }
                     });
 
+                    const analyzeLink = document.createElement("a");
+                    analyzeLink.className = "analyze-link";
+                    analyzeLink.textContent = "Analizuj →";
+                    const linkParams = { teryt: item.parcel_id, uprawa: item.crop };
+                    if (item.date) linkParams.data = item.date;
+                    analyzeLink.href = "wykresy.html?" + new URLSearchParams(linkParams);
+
                     li.appendChild(text);
+                    li.appendChild(analyzeLink);
                     li.appendChild(removeBtn);
                     savedListEl.appendChild(li);
                 });
@@ -1330,11 +1384,12 @@
                 statusEl.textContent = message;
             }
 
-            // Format w pliku na serwerze: {idx, plon, adres, lat, lng} - wspólny z index.html
+            // Wspólny format zapisu z index.html: {idx, plon, data, adres, lat, lng}
             function fromServer(item) {
                 return {
                     parcel_id: item.idx,
                     crop: item.plon,
+                    date: item.data || "",
                     address: item.adres || "",
                     lat: item.lat ?? null,
                     lng: item.lng ?? null
@@ -1345,49 +1400,40 @@
                 return {
                     idx: item.parcel_id,
                     plon: item.crop,
+                    data: item.date || "",
                     adres: item.address || "",
                     lat: item.lat ?? null,
                     lng: item.lng ?? null
                 };
             }
 
-            async function loadFromServer() {
+            function loadFromSession() {
                 try {
-                    const res = await fetch(API_ADRESY, { cache: "no-store" });
-                    if (!res.ok) throw new Error(res.status);
-                    const data = await res.json();
+                    const raw = sessionStorage.getItem(STORAGE_KEY);
+                    const data = raw ? JSON.parse(raw) : [];
                     savedLocations = Array.isArray(data) ? data.map(fromServer) : [];
-                    listLoaded = true;
                 } catch (_) {
-                    setStatus("Nie udało się wczytać zapisanych działek z serwera.", "#dc2626");
+                    savedLocations = [];
                 }
                 renderList();
             }
 
-            async function saveToServer() {
+            function saveToSession() {
                 try {
-                    const res = await fetch(API_ADRESY, {
-                        method: "PUT",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify(savedLocations.map(toServer))
-                    });
-                    if (!res.ok) throw new Error(res.status);
-                    return true;
+                    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(savedLocations.map(toServer)));
                 } catch (_) {
-                    setStatus("Nie udało się zapisać na serwerze – spróbuj ponownie.", "#dc2626");
-                    return false;
+                    setStatus("Nie udało się zapisać listy w przeglądarce.", "#dc2626");
                 }
             }
 
             // Powrót strzałką "wstecz" z pamięci przeglądarki -> odśwież listę z serwera
             window.addEventListener("pageshow", (event) => {
-                if (event.persisted) loadFromServer();
+                if (event.persisted) loadFromSession();
             });
 
             // Start aplikacji
             populateCropDatalist();
-            renderList();
-            loadFromServer();
+            loadFromSession();
             renderMap();
         })();
     </script>

@@ -17,5 +17,16 @@
     "powierzchnia_ha": 0.9517,
     "zrodlo": "GUGiK Zbiorcza usługa WFS EGiB (wyszukanie po współrzędnych z mapy)",
     "ostrzezenie": null
+  },
+  "v2_id_141201_1.0001.6509": {
+    "teryt": "141201_1.0001.6509",
+    "geometria": "POLYGON ((21.589875536057335 52.171670352629405, 21.590427010089773 52.17226187446701, 21.590340494135543 52.17227471073277, 21.590130082108946 52.17227046055529, 21.589881507256017 52.17226550204324, 21.58970372026639 52.17220796945196, 21.58933224916402 52.17185219681818, 21.589875536057335 52.171670352629405))",
+    "wspolrzedne": [
+      52.172007,
+      21.589868
+    ],
+    "powierzchnia_ha": 0.2654,
+    "zrodlo": "GUGiK Zbiorcza usługa WFS EGiB (automatyczny fallback dla ULDK)",
+    "ostrzezenie": null
   }
 }

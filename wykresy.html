@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Raport wodny działki</title>
+    <style>
+        html { scroll-behavior: smooth; font-family: system-ui, -apple-system, sans-serif; background: #f4f6f8; color: #1e293b; }
+        body { margin: 0; display: flex; }
+        nav { width: 260px; position: fixed; height: 100vh; background: #fff; border-right: 1px solid #e2e8f0; padding: 24px; box-sizing: border-box; overflow-y: auto; display: flex; flex-direction: column; justify-content: space-between; }
+        nav h3 { margin-top: 0; font-size: 1rem; color: #0f172a; }
+        nav ul { list-style: none; padding: 0; margin: 0; }
+        nav li { margin-bottom: 12px; }
+        nav a { text-decoration: none; color: #475569; font-weight: 500; font-size: 0.92rem; }
+        nav a:hover { color: #2563eb; }
+        .print-btn { width: 100%; padding: 10px 14px; background: #2563eb; color: #fff; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; margin-top: 20px; }
+        .print-btn:hover { background: #1d4ed8; }
+
+        main { margin-left: 260px; padding: 36px 40px; max-width: 960px; width: 100%; box-sizing: border-box; }
+        h1 { margin: 0 0 8px 0; font-size: 1.75rem; color: #0f172a; }
+        .meta-line { color: #64748b; font-size: 0.95rem; margin: 0 0 24px 0; }
+        .badge-status { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 700; background: #fee2e2; color: #b91c1c; vertical-align: middle; margin-left: 10px; }
+
+        .report-card { background: #fff; padding: 28px 32px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); margin-bottom: 32px; }
+        .report-card h2 { margin-top: 0; font-size: 1.3rem; color: #0f172a; }
+        .report-card h3 { margin: 22px 0 8px 0; font-size: 1rem; color: #334155; }
+        .subtitle { color: #64748b; margin-top: -8px; margin-bottom: 18px; font-size: 0.95rem; }
+        .axes-info { font-size: 0.85rem; color: #64748b; margin-bottom: 14px; }
+
+        /* Kafelki wskaźników Etapu 1 */
+        .kpi-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 20px; }
+        .kpi-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 16px; }
+        .kpi-label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.03em; color: #64748b; margin-bottom: 4px; }
+        .kpi-val { font-size: 1.05rem; font-weight: 700; color: #0f172a; }
+        .kpi-sub { font-size: 0.8rem; color: #475569; margin-top: 3px; }
+
+        /* Rady i rekomendacje */
+        .advice { padding: 14px 18px; border-radius: 8px; margin-top: 14px; border-left: 4px solid #3b82f6; background: #eff6ff; }
+        .advice-warning { border-color: #f59e0b; background: #fffbeb; }
+        .advice-success { border-color: #10b981; background: #ecfdf5; }
+        .advice-danger { border-color: #ef4444; background: #fef2f2; }
+        .advice p { margin: 5px 0 0 0; font-size: 0.93rem; line-height: 1.5; }
+
+        /* Źródła i ograniczenia */
+        .sources-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; font-size: 0.88rem; color: #475569; }
+        .sources-grid ul { padding-left: 18px; margin: 6px 0 0 0; }
+        .sources-grid li { margin-bottom: 6px; line-height: 1.4; }
+
+        /* Responsywność (mobile) */
+        @media (max-width: 860px) {
+            body { flex-direction: column; }
+            nav { position: static; width: 100%; height: auto; border-right: none; border-bottom: 1px solid #e2e8f0; padding: 16px 20px; }
+            main { margin-left: 0; padding: 20px; }
+            .kpi-grid, .sources-grid { grid-template-columns: 1fr; }
+        }
+
+        /* Wydruk / PDF */
+        @media print {
+            nav, .print-btn { display: none !important; }
+            main { margin-left: 0; padding: 0; max-width: 100%; }
+            .report-card { box-shadow: none; border: 1px solid #cbd5e1; break-inside: avoid; margin-bottom: 20px; }
+        }
+
+        /* Formularz parametrów w menu */
+        .param-form { margin-top: 24px; display: flex; flex-direction: column; gap: 10px; font-size: 0.88rem; }
+        .param-form label { display: flex; flex-direction: column; gap: 4px; color: #334155; font-weight: 600; }
+        .param-form label.check { flex-direction: row; align-items: center; gap: 8px; font-weight: 500; }
+        .param-form input[type=date] { padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.9rem; }
+        .back-link { display: block; margin-bottom: 18px; color: #0f766e !important; font-weight: 600 !important; }
+        .secondary-btn { background: #0f766e; }
+        .secondary-btn:hover { background: #115e59; }
+        .badge-status.mid { background: #fef3c7; color: #b45309; }
+        .badge-status.low { background: #dcfce7; color: #15803d; }
+        .badge-status.none { background: #e2e8f0; color: #475569; }
+        .state-box { background: #fff; padding: 28px 32px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); }
+        .state-box.error { border-left: 4px solid #ef4444; }
+        .data-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; margin-top: 8px; }
+        .data-table td { padding: 6px 8px; border-bottom: 1px solid #e2e8f0; }
+        .data-table td:last-child { text-align: right; font-weight: 600; color: #0f172a; }
+        @media print { .param-form, .back-link { display: none !important; } }
+    </style>
+</head>
+<body>
+    <nav>
+        <div>
+            <a href="/" class="back-link">← Wróć do listy działek</a>
+            <h3>Spis treści</h3>
+            <ul>
+                <li><a href="#ocena-wilgotnosci">1. Ocena wilgotności i podatności</a></li>
+                <li><a href="#retencja-i-agrotechnika">2. Retencja i agrotechnika</a></li>
+                <li><a href="#nawadnianie">3. Rekomendacja nawadniania</a></li>
+                <li><a href="#zrodla-i-ograniczenia">4. Źródła danych i ograniczenia</a></li>
+            </ul>
+
+            <form id="param-form" class="param-form">
+                <label>Data analizy
+                    <input type="date" id="data-input">
+                </label>
+                <label class="check">
+                    <input type="checkbox" id="nawadnianie-input"> Mam instalację nawadniającą
+                </label>
+                <button type="submit" class="print-btn secondary-btn">Przelicz raport</button>
+            </form>
+        </div>
+        <button class="print-btn" onclick="window.print()">Drukuj / Zapisz PDF</button>
+    </nav>
+
+    <main id="raport">
+        <div class="state-box">Ładowanie raportu…</div>
+    </main>
+
+    <script>
+    (() => {
+        const main = document.getElementById("raport");
+        const params = new URLSearchParams(location.search);
+        const dataInput = document.getElementById("data-input");
+        const nawInput = document.getElementById("nawadnianie-input");
+
+        // --- Pomocnicze ---
+        const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
+            ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+        const mm = (v) => v === null || v === undefined ? "brak danych"
+            : `${v < 0 ? "−" : ""}${Math.abs(v).toLocaleString("pl-PL", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} mm`;
+        const plDate = (iso) => iso ? iso.split("-").reverse().join(".") : "";
+        const today = () => new Date().toISOString().slice(0, 10);
+
+        const RYZYKO = {
+            "KRYTYCZNE": { tekst: "Krytyczne ryzyko suszy", klasa: "", kolor: "#dc2626", rada: "advice-danger" },
+            "WYSOKIE": { tekst: "Wysokie ryzyko suszy", klasa: "", kolor: "#dc2626", rada: "advice-danger" },
+            "UMIARKOWANE": { tekst: "Umiarkowane ryzyko suszy", klasa: "mid", kolor: "#b45309", rada: "advice-warning" },
+            "NISKIE": { tekst: "Niskie ryzyko suszy", klasa: "low", kolor: "#15803d", rada: "advice-success" },
+        };
+        const ryzyko = (r) => RYZYKO[r] || { tekst: "Ryzyko nieokreślone (brak danych)", klasa: "none", kolor: "#475569", rada: "advice" };
+
+        function advices(list, cls, label) {
+            if (!list || !list.length) return '<p class="subtitle">Brak zaleceń dla tej działki.</p>';
+            return list.map((t, i) => `
+                <div class="advice ${cls}">
+                    <strong>${esc(label)} #${i + 1}</strong>
+                    <p>${esc(t)}</p>
+                </div>`).join("");
+        }
+
+        // Wykres: bilans 60 dni vs norma 10-letnia (norma = bilans - odchylenie)
+        function chart(bilans, roznica) {
+            if (bilans === null || bilans === undefined) return "";
+            const norma = roznica === null || roznica === undefined ? null : +(bilans - roznica).toFixed(1);
+            const vals = [bilans, norma].filter((v) => v !== null);
+            const lo = Math.min(0, ...vals) * 1.15, hi = Math.max(0, ...vals) * 1.15;
+            const span = (hi - lo) || 1;
+            const X0 = 220, X1 = 700;
+            const x = (v) => X0 + (v - lo) / span * (X1 - X0);
+            const ticks = Array.from({ length: 5 }, (_, i) => lo + span * i / 4);
+            const bar = (v, y, color, label) => {
+                const a = Math.min(x(0), x(v)), w = Math.max(2, Math.abs(x(v) - x(0)));
+                const tx = v < 0 ? a + 8 : a + w + 6, fill = v < 0 && w > 70 ? "#fff" : "#1e293b";
+                return `<text x="205" y="${y + 19}" font-size="12" font-weight="600" fill="#1e293b" text-anchor="end">${label}</text>
+                        <rect x="${a}" y="${y}" width="${w}" height="28" fill="${color}" rx="4"/>
+                        <text x="${tx}" y="${y + 18}" font-size="11.5" font-weight="700" fill="${fill}">${mm(v)}</text>`;
+            };
+            return `
+                <div class="axes-info">
+                    Porównanie: <strong>Bilans wodny 60 dni (${mm(bilans)})</strong>
+                    ${norma !== null ? ` vs <strong>Średnia 10-letnia (${mm(norma)})</strong> | Odchylenie: <strong>${mm(roznica)}</strong>` : " | brak średniej 10-letniej"}
+                </div>
+                <div class="chart-wrapper">
+                    <svg viewBox="0 0 760 155" width="100%" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px;">
+                        <g stroke="#e2e8f0" stroke-width="1">${ticks.map((t) => `<line x1="${x(t)}" y1="22" x2="${x(t)}" y2="122"/>`).join("")}</g>
+                        <line x1="${x(0)}" y1="20" x2="${x(0)}" y2="125" stroke="#64748b" stroke-width="1.5"/>
+                        <g font-size="11" fill="#64748b" text-anchor="middle">${ticks.map((t) => `<text x="${x(t)}" y="142">${mm(Math.round(t))}</text>`).join("")}</g>
+                        ${bar(bilans, 36, bilans < 0 ? "#ef4444" : "#10b981", "Bilans z 60 dni")}
+                        ${norma !== null ? bar(norma, 82, "#64748b", "Norma 10-letnia") : ""}
+                    </svg>
+                </div>`;
+        }
+
+        const DANE = [
+            ["opad_60d_mm", "Opady – ostatnie 60 dni", "mm"], ["et0_60d_mm", "Parowanie ET₀ – 60 dni", "mm"],
+            ["opad_60d_srednia_10lat_mm", "Opady – średnia 10 lat (ten sam okres)", "mm"],
+            ["et0_60d_srednia_10lat_mm", "Parowanie ET₀ – średnia 10 lat (ten sam okres)", "mm"],
+            ["lata_z_deficytem_10l", "Lata z niedoborem wody (z ostatnich 10)", ""],
+            ["miesiace_najwiekszego_deficytu", "Miesiące największego niedoboru", ""],
+            ["opad_14d_po_dacie_mm", "Opady – 14 dni po dacie analizy", "mm"],
+            ["ndvi", "NDVI (Sentinel-2)", ""], ["ndmi", "NDMI (Sentinel-2)", ""],
+            ["data_sceny_satelitarnej", "Data zobrazowania Sentinel-2", ""],
+            ["kategoria_gleby", "Kategoria gleby", ""], ["pojemnosc_wodna_gleby_mm", "Pojemność wodna gleby (szac.)", "mm"],
+            ["nachylenie_deg", "Nachylenie terenu", "°"], ["ekspozycja", "Ekspozycja", ""],
+            ["odleglosc_od_wody_m", "Odległość od cieku / rowu", "m"],
+        ];
+        function daneWejsciowe(d) {
+            if (!d) return "";
+            return `<table class="data-table">${DANE.map(([k, opis, j]) => {
+                const v = d[k];
+                const txt = v === null || v === undefined || v === "" ? "brak danych"
+                    : typeof v === "number" ? `${v.toLocaleString("pl-PL")}${j ? " " + j : ""}` : esc(v);
+                return `<tr><td>${opis}</td><td>${txt}</td></tr>`;
+            }).join("")}</table>`;
+        }
+
+        function render(r) {
+            const o = r.ocena, rek = r.rekomendacje, z = ryzyko(o.ryzyko_suszy);
+            document.title = `Raport wodny działki: ${r.dzialka.teryt}`;
+            const norma = o.bilans_wodny_60d_mm !== null && o.roznica_wzgledem_10lat_mm !== null
+                ? o.bilans_wodny_60d_mm - o.roznica_wzgledem_10lat_mm : null;
+            main.innerHTML = `
+                <h1>Działka ${esc(r.dzialka.teryt)} <span class="badge-status ${z.klasa}">${z.tekst}</span></h1>
+                <p class="meta-line">
+                    Uprawa: <strong>${esc(r.uprawa)}</strong> &nbsp;|&nbsp;
+                    Grupa upraw: <strong>${esc(r.profil_uprawy)}</strong> &nbsp;|&nbsp;
+                    Data analizy: <strong>${plDate(r.data_analizy)}</strong> &nbsp;|&nbsp;
+                    Powierzchnia: <strong>${esc(r.dzialka.powierzchnia_ha)} ha</strong>
+                </p>
+
+                <section id="ocena-wilgotnosci" class="report-card">
+                    <h2>1. Ocena stanu wilgotności i podatności historycznej</h2>
+                    <p class="subtitle">Diagnoza sytuacji wodnej działki na podstawie bilansu z ostatnich 60 dni i 10-letniego tła historycznego.</p>
+                    <div class="kpi-grid">
+                        <div class="kpi-box">
+                            <div class="kpi-label">Poziom ryzyka suszy</div>
+                            <div class="kpi-val" style="color:${z.kolor};">${z.tekst}</div>
+                            <div class="kpi-sub">Uprawa: ${esc(r.uprawa)} (${esc(r.profil_uprawy)})</div>
+                        </div>
+                        <div class="kpi-box">
+                            <div class="kpi-label">Podatność gleby na suszę</div>
+                            <div class="kpi-val">${esc(o.podatnosc_historyczna)}</div>
+                        </div>
+                        <div class="kpi-box">
+                            <div class="kpi-label">Bilans wodny (ostatnie 60 dni)</div>
+                            <div class="kpi-val" style="color:${(o.bilans_wodny_60d_mm ?? 0) < 0 ? "#dc2626" : "#15803d"};">${mm(o.bilans_wodny_60d_mm)}</div>
+                            <div class="kpi-sub">Opady minus parowanie uprawy (P − ETc)</div>
+                        </div>
+                        <div class="kpi-box">
+                            <div class="kpi-label">Odchylenie od normy 10-letniej</div>
+                            <div class="kpi-val" style="color:${(o.roznica_wzgledem_10lat_mm ?? 0) < 0 ? "#dc2626" : "#15803d"};">${mm(o.roznica_wzgledem_10lat_mm)}</div>
+                            <div class="kpi-sub">${norma !== null ? `Średnia wieloletnia: ${mm(+norma.toFixed(1))}` : "Brak średniej wieloletniej"}</div>
+                        </div>
+                    </div>
+                    ${chart(o.bilans_wodny_60d_mm, o.roznica_wzgledem_10lat_mm)}
+                    <h3>Uzasadnienie oceny stanu wilgotności</h3>
+                    ${advices(o.uzasadnienie, z.rada, "Uzasadnienie")}
+                </section>
+
+                <section id="retencja-i-agrotechnika" class="report-card">
+                    <h2>2. Rekomendacje retencyjne i agrotechniczne</h2>
+                    <p class="subtitle">Zalecenia wynikające bezpośrednio z oceny stanu wilgotności oraz warunków lokalnych działki.</p>
+                    <h3>Rekomendacje retencyjne</h3>
+                    ${advices(rek.retencyjne, "advice-warning", "Rekomendacja retencyjna")}
+                    <h3>Rekomendacje agrotechniczne</h3>
+                    ${advices(rek.agrotechniczne, "advice-success", "Rekomendacja agrotechniczna")}
+                </section>
+
+                <section id="nawadnianie" class="report-card">
+                    <h2>3. Rekomendacja nawadniania (opcjonalna)</h2>
+                    <p class="subtitle">Wskazówki dotyczące zasadności, terminu i sposobu nawadniania dla wybranej uprawy.</p>
+                    <div class="advice">
+                        <strong>Zalecenie nawadniania</strong>
+                        <p>${esc(rek.nawadnianie)}</p>
+                    </div>
+                </section>
+
+                <section id="zrodla-i-ograniczenia" class="report-card">
+                    <h2>4. Źródła danych oraz ograniczenia i niepewność raportu</h2>
+                    <div class="sources-grid">
+                        <div>
+                            <strong>Wykorzystane źródła danych (raport z dnia ${plDate(today())})</strong>
+                            <ul>${(r.zrodla || []).map((s) => `<li>${esc(s)}</li>`).join("")}</ul>
+                        </div>
+                        <div>
+                            <strong>Ograniczenia i poziom niepewności</strong>
+                            <ul>${(r.ograniczenia || []).map((s) => `<li>${esc(s)}</li>`).join("")}</ul>
+                        </div>
+                    </div>
+                    <h3>Dane wejściowe użyte w analizie</h3>
+                    ${daneWejsciowe(r.dane_wejsciowe)}
+                    <p class="subtitle" style="margin-top:12px;">Czas analizy: ${esc(r.czas_analizy_s)} s</p>
+                </section>`;
+        }
+
+        async function load() {
+            const teryt = params.get("teryt");
+            const uprawa = params.get("uprawa");
+            if (!teryt || !uprawa) {
+                main.innerHTML = `<div class="state-box error">Brak wybranej działki. <a href="/">Wróć do listy</a> i kliknij „Analizuj” przy działce.</div>`;
+                return;
+            }
+            main.innerHTML = `<div class="state-box">Analizuję działkę <strong>${esc(teryt)}</strong> (${esc(uprawa)})… pobieranie danych może potrwać do ok. 30 sekund.</div>`;
+            const q = new URLSearchParams({ teryt, uprawa });
+            if (params.get("data")) q.set("data", params.get("data"));
+            if (params.get("nawadnianie") === "true") q.set("nawadnianie", "true");
+            try {
+                const res = await fetch("/api/analiza?" + q, { cache: "no-store" });
+                const body = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(body.detail || `Błąd serwera (${res.status})`);
+                render(body);
+            } catch (err) {
+                main.innerHTML = `<div class="state-box error"><strong>Nie udało się wygenerować raportu.</strong><p>${esc(err.message)}</p><a href="/">← Wróć do listy</a></div>`;
+            }
+        }
+
+        // Formularz: zmiana daty / nawadniania -> nowy adres i ponowna analiza
+        dataInput.max = today();
+        dataInput.value = params.get("data") || today();
+        nawInput.checked = params.get("nawadnianie") === "true";
+        document.getElementById("param-form").addEventListener("submit", (e) => {
+            e.preventDefault();
+            if (dataInput.value) params.set("data", dataInput.value); else params.delete("data");
+            if (nawInput.checked) params.set("nawadnianie", "true"); else params.delete("nawadnianie");
+            history.replaceState(null, "", "?" + params);
+            load();
+        });
+
+        load();
+    })();
+    </script>
+</body>
+</html>

@@ -87,5 +87,26 @@
       "Open-Meteo Archive przekroczyło limit — dane historyczne pobrano z zapasowego API NASA POWER (ET0 szacowane wzorem Hargreavesa-Samaniego).",
       "Tryb analizy historycznej — brak archiwalnej prognozy 14-dniowej z dnia analizy (pominięto, aby uniknąć wycieku danych z przyszłości)."
     ]
+  },
+  "v3_biezace_52.17_21.59_2023-06-20_60_14": {
+    "opady_30_60d": 142.3,
+    "et0_30_60d": 228.03,
+    "prognoza_opadow_7_14d": null,
+    "zrodlo": "Open-Meteo Archive API (reanaliza ERA5, ET0 FAO-56)",
+    "ostrzezenia": [
+      "Tryb analizy historycznej — brak archiwalnej prognozy 14-dniowej z dnia analizy (pominięto, aby uniknąć wycieku danych z przyszłości)."
+    ]
+  },
+  "v2_sr10l_52.17_21.59_2023-06-20_60": {
+    "opady_sr_10l": 135.98,
+    "et0_sr_10l": 212.06,
+    "lata_z_deficytem_10l": 8,
+    "miesiace_najwiekszego_deficytu": [
+      "czerwiec",
+      "lipiec",
+      "sierpień"
+    ],
+    "zrodlo": "Open-Meteo Archive API (reanaliza ERA5, ET0 FAO-56) (okres 2013–2022)",
+    "ostrzezenie": null
   }
 }

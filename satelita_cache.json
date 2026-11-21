@@ -27,5 +27,12 @@
     "data_sceny": "2020-07-01",
     "zrodlo": "Sentinel-2 Earth Search (sentinel-2-c1-l2a, scena z 2020-07-01, chmury 0.1%)",
     "ostrzezenie": null
+  },
+  "v2_52.172_21.5899_2023-06-20": {
+    "ndvi": 0.794,
+    "ndwi_ndmi": 0.33,
+    "data_sceny": "2023-06-03",
+    "zrodlo": "Sentinel-2 Earth Search (sentinel-2-c1-l2a, scena z 2023-06-03, chmury 16.3%)",
+    "ostrzezenie": null
   }
 }

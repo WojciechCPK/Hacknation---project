@@ -1,31 +1,32 @@
 # Uruchomienie:  uv run uvicorn server:app --reload   ->  http://localhost:8000
-import json
-import threading
+#
+# Przepływ analizy:
+#   strona (index/indexadv) -> wykresy.html -> GET /api/analiza
+#   -> data_extractor.przetworz_ankiete()  (pobiera wszystkie dane, zapisuje do analizy.db)
+#   -> algorytmDEC.WaterDecisionEngine     (ocena, rekomendacje, ograniczenia)
+#   -> JSON dla wykresy.html
+import re
 import time
-from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 
 import requests
 from fastapi import FastAPI, HTTPException, Request as HttpRequest
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, Field
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from shapely import wkt
 from shapely.geometry import mapping
 
 from algorytmDEC import SPECIES_TO_GROUP, WaterDecisionEngine
-from data_extractor import Dane_Dzialki, Dane_Meteorologiczne
-from databases import AnalizaDzialki, zapisz_do_bazy
-from gis_extractors import (Dane_Glebowe, Dane_Hydrologiczne,
-                            Dane_RzezbyTerenu, Dane_Satelitarne)
+from data_extractor import Dane_Dzialki, DzialkaNieIstnieje, przetworz_ankiete
+from databases import Dane_Z_Ankiet, waliduj_date_analizy
 from limiters import SlidingWindowLogLimiter
 from model import RateLimiterConfig, Request
 
 app = FastAPI(title="Asystent wody na działce")
 limiter = SlidingWindowLogLimiter(RateLimiterConfig(limit=5, okno_s=10.0))
 FOLDER = Path(__file__).parent
-
+WZOR_TERYT = re.compile(r"^\d{6}_\d\.\d{4}\.\S+$")
 
 
 # ---------- Błędy z czytelnym komunikatem po polsku ----------
@@ -54,11 +55,11 @@ async def _400(request, exc):
         "detail": "Nieprawidłowe dane wejściowe (data w formacie RRRR-MM-DD, współrzędne jako liczby)"})
 
 
-# ---------- Limiter (tylko API, żeby nie blokował strony) ----------
+# ---------- Limiter (tylko ciężka analiza) ----------
 
 @app.middleware("http")
 async def rate_limit(http_req: HttpRequest, call_next):
-    if http_req.url.path != "/api/analiza":  # limit tylko na ciężką analizę
+    if http_req.url.path != "/api/analiza":
         return await call_next(http_req)
 
     client_id = http_req.client.host if http_req.client else "unknown"
@@ -76,38 +77,36 @@ async def rate_limit(http_req: HttpRequest, call_next):
 
 # ---------- Pomocnicze ----------
 
-def teryt_z_punktu(lat: float, lon: float) -> str:
-    """Numer działki z ULDK dla punktu klikniętego na mapie."""
-    try:
-        r = requests.get(Dane_Dzialki.ULDK_URL, timeout=15, params={
-            "request": "GetParcelByXY", "xy": f"{lon},{lat},4326", "result": "teryt"})
-        r.raise_for_status()
-    except requests.RequestException:
-        raise ZrodloNiedostepne("Usługa ULDK (GUGiK) nie odpowiada, spróbuj ponownie")
-    linie = r.text.strip().splitlines()
-    if len(linie) < 2 or not linie[0].startswith("0"):
-        raise DzialkaNieZnaleziona("W tym miejscu nie ma działki ewidencyjnej")
-    return linie[1].strip()
-
-
 def dopasuj_profil(uprawa: str) -> tuple[str, bool]:
     """Nazwa gatunku z COBORU -> (nazwa grupy upraw z algorytmDEC, czy gatunek jest w bazie)."""
-    profil = WaterDecisionEngine.get_crop_profile(uprawa)  # nieznany gatunek -> profil domyślny silnika
+    profil = WaterDecisionEngine.get_crop_profile(uprawa)
     return profil["nazwa"], uprawa.lower().strip() in SPECIES_TO_GROUP
 
 
-def bezpiecznie(nazwa: str, funkcja, ograniczenia: list[str]):
-    """Uruchamia pobieranie; przy błędzie zwraca None i zapisuje brak w ograniczeniach."""
-    try:
-        return funkcja()
-    except Exception:
-        ograniczenia.append(f"Brak danych: {nazwa} (źródło nie odpowiedziało) – wynik bez tego czynnika.")
+def blad_dzialki(err: Exception, opis: str) -> Exception:
+    """Błąd pobierania działki -> 404 (nie istnieje) albo 502 (usługi GUGiK nie odpowiadają / blokada)."""
+    tekst = str(err)
+    if isinstance(err, DzialkaNieIstnieje):
+        return DzialkaNieZnaleziona(tekst)
+    if "zaślepk" in tekst:
+        return ZrodloNiedostepne(
+            "Usługi GUGiK (ULDK) chwilowo blokują zapytania z tego adresu IP (limit zapytań). "
+            "Spróbuj za kilka minut albo wybierz działkę, która była już analizowana.")
+    if "nie zna działki" in tekst or "Brak działki" in tekst:
+        return DzialkaNieZnaleziona(f"Nie znaleziono działki {opis}. Sprawdź numer albo wskaż działkę na mapie.")
+    return ZrodloNiedostepne(f"Nie udało się pobrać działki {opis}: {tekst[:300]}")
+
+
+def liczba(v):
+    """Wartość do JSON: NaN/inf -> None."""
+    if isinstance(v, float) and (v != v or v in (float("inf"), float("-inf"))):
         return None
+    return v
 
 
-# ---------- Endpointy ----------
+# ---------- Strony ----------
 
-# "no-store": przeglądarka po strzałce "wstecz" wczyta stronę od nowa, z aktualną listą
+# "no-store": po strzałce "wstecz" przeglądarka wczyta stronę od nowa, z aktualną listą
 BEZ_CACHE = {"Cache-Control": "no-store"}
 
 
@@ -121,161 +120,128 @@ def strona_adv():
     return FileResponse(FOLDER / "indexadv.html", headers=BEZ_CACHE)
 
 
-# ---------- Wspólna lista zapisanych działek (plik JSON, obie strony) ----------
-
-PLIK_ADRESOW = FOLDER / "zapisane_adresy.json"
-blokada_pliku = threading.Lock()
-
-
-class Adres(BaseModel):
-    idx: str = Field(min_length=1, max_length=100)      # numer działki
-    plon: str = Field(min_length=1, max_length=200)     # uprawa
-    adres: str = Field(default="", max_length=300)      # opcjonalnie: adres z mapy
-    lat: float | None = None
-    lng: float | None = None
+@app.get("/wykresy.html")
+def strona_raportu():
+    return FileResponse(FOLDER / "wykresy.html", headers=BEZ_CACHE)
 
 
-def wczytaj_adresy() -> list[dict]:
+# ---------- API ----------
+
+@app.get("/api/uldk/punkt", response_class=PlainTextResponse)
+def uldk_punkt(lat: float, lon: float):
+    """Numer działki dla punktu z mapy, w formacie odpowiedzi ULDK ("0" + "id|woj|pow|gm|obr|nr").
+    Przeglądarka pyta nasz serwer, a serwer ULDK; przy blokadzie ULDK - zapasowo WFS EGiB."""
+    if not (48.5 <= lat <= 55.5 and 13.5 <= lon <= 24.5):
+        raise HTTPException(400, "Punkt leży poza Polską")
+    params = {
+        "request": "GetParcelByXY",
+        "xy": f"{lon},{lat},4326",
+        "result": "id,voivodeship,county,commune,region,parcel",
+    }
     try:
-        dane = json.loads(PLIK_ADRESOW.read_text(encoding="utf-8"))
-        return dane if isinstance(dane, list) else []
-    except (FileNotFoundError, json.JSONDecodeError):
-        return []
+        r = requests.get(Dane_Dzialki.ULDK_URL, params=params, headers=Dane_Dzialki.HEADERS, timeout=10)
+        r.raise_for_status()
+        linie = [l.strip() for l in r.text.strip().splitlines() if l.strip()]
+        if len(linie) >= 2 and linie[0].startswith("0") and WZOR_TERYT.match(linie[1].split("|")[0]):
+            return PlainTextResponse(r.text)
+        if linie and not linie[0].startswith("0"):
+            return PlainTextResponse(r.text)  # ULDK: w tym miejscu nie ma działki
+        # w innym przypadku to zaślepka anty-botowa -> zapas poniżej
+    except requests.RequestException:
+        pass
 
-
-@app.get("/api/adresy")
-def lista_adresow():
-    with blokada_pliku:
-        return wczytaj_adresy()
-
-
-@app.put("/api/adresy")
-def zapisz_adresy(adresy: list[Adres]):
-    """Strona wysyła całą aktualną listę - serwer zapisuje ją do pliku."""
-    if len(adresy) > 1000:
-        raise HTTPException(400, "Za dużo zapisanych działek (maks. 1000)")
-    dane = [a.model_dump() for a in adresy]
-    with blokada_pliku:
-        tmp = PLIK_ADRESOW.with_suffix(".tmp")   # zapis przez plik tymczasowy - plik nie uszkodzi się przy awarii
-        tmp.write_text(json.dumps(dane, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(PLIK_ADRESOW)
-    return dane
+    try:
+        wynik = Dane_Dzialki(None, (lat, lon))._pobierz_z_wfs_by_xy(lat, lon)
+    except Exception:
+        raise ZrodloNiedostepne("Usługi GUGiK (ULDK i WFS EGiB) nie odpowiadają, spróbuj ponownie za chwilę")
+    return PlainTextResponse(f"0\n{wynik['teryt']}|||||")
 
 
 @app.get("/api/analiza")
-def analiza(uprawa: str, teryt: str | None = None, lat: float | None = None, lon: float | None = None, data: date | None = None, nawadnianie: bool = False):
-    # zwykłe `def`: biblioteki używają `requests` (blokujące), FastAPI uruchomi to w osobnym wątku
+def analiza(uprawa: str, teryt: str | None = None, lat: float | None = None, lon: float | None = None,
+            data: str | None = None, nawadnianie: bool = False):
+    # zwykłe `def`: moduły używają `requests` (blokujące) - FastAPI uruchomi to w osobnym wątku
     start = time.monotonic()
-    dzis = date.today()
-    data = data or dzis
 
     # --- 1. Walidacja ---
     if not teryt and (lat is None or lon is None):
         raise HTTPException(400, "Podaj numer działki albo wskaż punkt na mapie")
     if not uprawa.strip():
         raise HTTPException(400, "Wybierz uprawę")
-    if data > dzis:
-        raise HTTPException(400, "Data analizy nie może być z przyszłości")
-    if data < dzis - timedelta(days=3650):
-        raise HTTPException(400, "Data analizy musi mieścić się w ostatnich 10 latach")
+    try:
+        data_analizy = waliduj_date_analizy(data)
+    except (ValueError, TypeError) as err:
+        raise HTTPException(400, str(err))
 
     ograniczenia: list[str] = []
     profil, dopasowano = dopasuj_profil(uprawa)
     if not dopasowano:
         ograniczenia.append(f"Brak gatunku „{uprawa}” w bazie upraw – użyto profilu domyślnego ({profil}).")
 
-    # --- 2. Działka (ULDK) ---
-    if not teryt:
-        if lat is None or lon is None:  # dla Pylance; walidacja wyżej już to sprawdziła
-            raise HTTPException(400, "Podaj numer działki albo wskaż punkt na mapie")
-        teryt = teryt_z_punktu(lat, lon)
+    # --- 2. Wszystkie dane (moduł zespołu: data_extractor.przetworz_ankiete) ---
+    ankieta = Dane_Z_Ankiet(
+        plon=uprawa.strip(),
+        id_dzialki=teryt.strip() if teryt else None,
+        wspolrzedne=(lat, lon) if not teryt and lat is not None and lon is not None else None,
+        data_analizy=data_analizy,
+    )
+    opis = teryt or f"w punkcie {lat}, {lon}"
     try:
-        geom_wkt, wspolrzedne, powierzchnia_ha = Dane_Dzialki(teryt).pobierz_geometrie_i_powierzchnie()
-    except ValueError:
-        raise DzialkaNieZnaleziona(f"Nie znaleziono działki o numerze {teryt}")
+        dane = przetworz_ankiete(ankieta, data_analizy)
+    except (RuntimeError, ValueError) as err:
+        raise blad_dzialki(err, opis)
     except requests.RequestException:
-        raise ZrodloNiedostepne("Usługa ULDK (GUGiK) nie odpowiada, spróbuj ponownie")
+        raise ZrodloNiedostepne("Usługi z danymi nie odpowiadają, spróbuj ponownie za chwilę")
 
-    # --- 3. Pozostałe dane równolegle ---
-    meteo = Dane_Meteorologiczne(wspolrzedne, data_analizy=data)
-    with ThreadPoolExecutor(max_workers=6) as pula:
-        f_biezace = pula.submit(meteo.pobierz_okno_i_prognoze, 60, 14)
-        f_10lat = pula.submit(meteo.pobierz_srednia_10_lat, 60)
-        f_teren = pula.submit(bezpiecznie, "ukształtowanie terenu (NMT)",
-                              Dane_RzezbyTerenu(wspolrzedne).pobierz_nachylenie_i_ekspozycje, ograniczenia)
-        f_sat = pula.submit(bezpiecznie, "zobrazowania satelitarne (Sentinel-2)",
-                            Dane_Satelitarne(wspolrzedne, data_analizy=data).pobierz_ndvi_i_ndmi, ograniczenia)
-        f_gleba = pula.submit(bezpiecznie, "dane glebowe (SoilGrids)",
-                              Dane_Glebowe(wspolrzedne).pobierz_glebe, ograniczenia)
-        f_woda = pula.submit(bezpiecznie, "odległość od cieków (OSM)",
-                             Dane_Hydrologiczne(wspolrzedne).pobierz_odleglosc_od_wody, ograniczenia)
+    if dane.opady_30_60d is None or dane.et0_30_60d is None:
+        raise ZrodloNiedostepne("Brak danych meteorologicznych (Open-Meteo / NASA POWER) – nie można ocenić działki")
 
-        try:  # meteo jest niezbędne - bez niego nie ma oceny
-            biezace = f_biezace.result()
-        except Exception:
-            raise ZrodloNiedostepne("Brak danych meteorologicznych (Open-Meteo) – nie można ocenić działki")
-        wieloletnie = bezpiecznie("średnia wieloletnia opadów", f_10lat.result, ograniczenia)
-        teren, sat, gleba, odl_wody = f_teren.result(), f_sat.result(), f_gleba.result(), f_woda.result()
+    # --- 3. Silnik decyzyjny (algorytmDEC) ---
+    wejscie = WaterDecisionEngine.from_analiza_dzialki(dane, has_irrigation_infra=nawadnianie)
+    raport = WaterDecisionEngine().evaluate_parcel(wejscie)
 
-    sat = sat or {"ndvi": None, "ndwi_ndmi": None}
-    kategoria = gleba["kategoria_gleby"] if gleba else None
-    if (dzis - data).days > 5:
+    if wejscie.estimated_awc_mm is not None:
+        ograniczenia.append(f"Pojemność wodna gleby oszacowana z kategorii „{dane.kategoria_gleby}” "
+                            f"(ok. {wejscie.estimated_awc_mm:.0f} mm) – wartość orientacyjna.")
+    if (date.today() - data_analizy).days > 5:
         ograniczenia.append("Dla daty historycznej w miejsce prognozy użyto rzeczywistych opadów "
                             "z 14 dni po dacie analizy.")
 
-    # --- 4. Zapis w systemie (pkt 3.3.6) w formacie z data_extractor.py ---
-    analiza_dz = AnalizaDzialki(
-        teryt=teryt, wspolrzedne=wspolrzedne, data_analizy=data, uprawa=uprawa.strip(),
-        geometria=geom_wkt, powierzchnia_ha=powierzchnia_ha,
-        nachylenie_sr=teren["nachylenie_sr"] if teren else 0.0,
-        ekspozycja=teren["ekspozycja"] if teren else "",
-        opady_30_60d=biezace["opady_30_60d"], et0_30_60d=biezace["et0_30_60d"],
-        opady_sr_10l=wieloletnie["opady_sr_10l"] if wieloletnie else 0.0,
-        et0_sr_10l=wieloletnie["et0_sr_10l"] if wieloletnie else 0.0,
-        prognoza_opadow_7_14d=biezace["prognoza_opadow_7_14d"],
-        ndvi=sat["ndvi"], ndwi_ndmi=sat["ndwi_ndmi"],
-        kategoria_gleby=kategoria or "", prochnica_proc=gleba["prochnica_proc"] if gleba else 0.0,
-        odl_od_wody_m=odl_wody or 0.0,
-    )
-    try:  # błąd zapisu nie psuje analizy
-        zapisz_do_bazy(analiza_dz)
-    except Exception:
-        pass
+    # ostrzeżenia modułów pobierania + ograniczenia silnika, bez powtórzeń
+    wszystkie_ograniczenia: list[str] = []
+    for o in list(dane.ostrzezenia_i_braki) + raport.limitations_and_uncertainty + ograniczenia:
+        if o and o not in wszystkie_ograniczenia:
+            wszystkie_ograniczenia.append(o)
 
-    # --- 5. Silnik decyzyjny (adapter z algorytmDEC.py) ---
-    wejscie = WaterDecisionEngine.from_analiza_dzialki(analiza_dz, has_irrigation_infra=nawadnianie)
-    # AnalizaDzialki zapisuje braki jako 0.0 - dla silnika brak musi być None, nie zerem
-    if not wieloletnie:
-        wejscie.precip_10yr_avg_mm = wejscie.et0_10yr_avg_mm = None
-    if not teren:
-        wejscie.slope_deg, wejscie.aspect_dir = None, None
-    if not gleba:
-        wejscie.humus_percent = None
-    if odl_wody is None:
-        wejscie.distance_to_water_m = None
-    if wejscie.estimated_awc_mm is not None:
-        ograniczenia.append(f"Pojemność wodna gleby oszacowana z kategorii „{kategoria}” "
-                            f"(ok. {wejscie.estimated_awc_mm:.0f} mm) – wartość orientacyjna.")
+    zrodla = raport.data_sources_used + [
+        f"{nazwa.replace('_', ' ')}: {opis_zr}" for nazwa, opis_zr in dane.zrodla_danych.items()
+    ]
 
-    raport = WaterDecisionEngine().evaluate_parcel(wejscie)
+    geometria = None
+    if dane.geometria:
+        try:
+            geometria = mapping(wkt.loads(str(dane.geometria)))
+        except Exception:
+            geometria = None
+    wsp = dane.wspolrzedne or (None, None)
 
-    # --- 6. Odpowiedź ---
+    # --- 4. Odpowiedź dla wykresy.html ---
     return JSONResponse(
         status_code=200,
         content={
             "dzialka": {
-                "teryt": teryt,
-                "geometria": mapping(wkt.loads(geom_wkt)),
-                "srodek": {"lat": wspolrzedne[0], "lon": wspolrzedne[1]},
-                "powierzchnia_ha": powierzchnia_ha,
+                "teryt": dane.teryt or opis,
+                "geometria": geometria,
+                "srodek": {"lat": wsp[0], "lon": wsp[1]},
+                "powierzchnia_ha": liczba(dane.powierzchnia_ha),
             },
             "uprawa": uprawa,
             "profil_uprawy": profil,
-            "data_analizy": data.isoformat(),
+            "data_analizy": data_analizy.isoformat(),
             "ocena": {
                 "ryzyko_suszy": raport.drought_risk_level,
-                "bilans_wodny_60d_mm": raport.water_balance_60d_mm,
-                "roznica_wzgledem_10lat_mm": raport.historical_balance_diff_mm,
+                "bilans_wodny_60d_mm": liczba(raport.water_balance_60d_mm),
+                "roznica_wzgledem_10lat_mm": liczba(raport.historical_balance_diff_mm),
                 "podatnosc_historyczna": raport.historical_vulnerability,
                 "uzasadnienie": raport.status_justifications,
             },
@@ -285,22 +251,25 @@ def analiza(uprawa: str, teryt: str | None = None, lat: float | None = None, lon
                 "nawadnianie": raport.irrigation_recommendation,
             },
             "dane_wejsciowe": {
-                "opad_60d_mm": biezace["opady_30_60d"],
-                "et0_60d_mm": biezace["et0_30_60d"],
-                "opad_60d_srednia_10lat_mm": wejscie.precip_10yr_avg_mm,
-                "et0_60d_srednia_10lat_mm": wejscie.et0_10yr_avg_mm,
-                "opad_14d_po_dacie_mm": biezace["prognoza_opadow_7_14d"],
-                "ndvi": sat["ndvi"],
-                "ndmi": sat["ndwi_ndmi"],
-                "kategoria_gleby": kategoria,
-                "prochnica_proc": wejscie.humus_percent,
-                "pojemnosc_wodna_gleby_mm": wejscie.estimated_awc_mm,
-                "nachylenie_deg": wejscie.slope_deg,
-                "ekspozycja": wejscie.aspect_dir,
-                "odleglosc_od_wody_m": wejscie.distance_to_water_m,
+                "opad_60d_mm": liczba(dane.opady_30_60d),
+                "et0_60d_mm": liczba(dane.et0_30_60d),
+                "opad_60d_srednia_10lat_mm": liczba(dane.opady_sr_10l),
+                "et0_60d_srednia_10lat_mm": liczba(dane.et0_sr_10l),
+                "lata_z_deficytem_10l": dane.lata_z_deficytem_10l,
+                "miesiace_najwiekszego_deficytu": ", ".join(dane.miesiace_najwiekszego_deficytu) or None,
+                "opad_14d_po_dacie_mm": liczba(dane.prognoza_opadow_7_14d),
+                "ndvi": liczba(dane.ndvi),
+                "ndmi": liczba(dane.ndwi_ndmi),
+                "data_sceny_satelitarnej": dane.data_sceny_satelitarnej,
+                "kategoria_gleby": dane.kategoria_gleby,
+                "prochnica_proc": liczba(dane.prochnica_proc),
+                "pojemnosc_wodna_gleby_mm": liczba(wejscie.estimated_awc_mm),
+                "nachylenie_deg": liczba(dane.nachylenie_sr),
+                "ekspozycja": dane.ekspozycja,
+                "odleglosc_od_wody_m": liczba(dane.odl_od_wody_m),
             },
-            "zrodla": raport.data_sources_used,
-            "ograniczenia": raport.limitations_and_uncertainty + ograniczenia,
+            "zrodla": zrodla,
+            "ograniczenia": wszystkie_ograniczenia,
             "czas_analizy_s": round(time.monotonic() - start, 1),
         },
     )

@@ -3,6 +3,7 @@ from datetime import date, timedelta
 from typing import Tuple, Dict, Any, Optional, Union, List
 import json
 import os
+import re
 import sqlite3
 import sys
 import time
@@ -28,6 +29,13 @@ from gis_extractors import (
     Dane_Glebowe,
     Dane_Hydrologiczne,
 )
+
+class DzialkaNieIstnieje(ValueError):
+    """Działki o podanym numerze nie ma w ewidencji (albo numer ma zły format)."""
+
+
+# Format identyfikatora: WWPPGG_R.OOOO.NR (opcjonalnie z arkuszem: WWPPGG_R.OOOO.AR_N.NR)
+WZOR_ID_DZIALKI = re.compile(r"^\d{6}_\d\.\d{4}\.(?:AR_\d+\.)?[0-9A-Za-z/]+$")
 
 NAZWY_MIESIECY = {
     1: "styczeń", 2: "luty", 3: "marzec", 4: "kwiecień",
@@ -201,64 +209,107 @@ class Dane_Dzialki:
             pass
         return domyslne
 
+    @staticmethod
+    def _tresc_bledu_wfs(tekst: str) -> str:
+        """Z raportu błędu OGC (ExceptionReport) wyciąga właściwy komunikat zamiast nagłówka XML."""
+        try:
+            root = ET.fromstring(tekst.encode("utf-8"))
+            komunikaty = [el.text.strip() for el in root.iter() if el.tag.endswith("ExceptionText") and el.text]
+            kody = [el.attrib.get("exceptionCode", "") for el in root.iter() if el.tag.endswith("Exception")]
+            if komunikaty or kody:
+                return f"{'/'.join(k for k in kody if k)}: {' | '.join(komunikaty)}"[:300]
+        except ET.ParseError:
+            pass
+        return tekst[:200].strip()
+
+    def _zapytania_wfs_by_id(self, teryt: str, pole: str) -> List[Tuple[str, Any]]:
+        """Kilka wariantów tego samego zapytania - serwery WFS różnie akceptują filtry w GET/POST."""
+        t = xml_escape(teryt)
+        ns_ms = 'xmlns:ms="http://mapserver.gis.umn.edu/mapserver"'
+        post_20 = (
+            f'<wfs:GetFeature service="WFS" version="2.0.0" count="1" '
+            f'xmlns:wfs="http://www.opengis.net/wfs/2.0" xmlns:fes="http://www.opengis.net/fes/2.0" {ns_ms}>'
+            '<wfs:Query typeNames="ms:dzialki"><fes:Filter><fes:PropertyIsEqualTo>'
+            f"<fes:ValueReference>{pole}</fes:ValueReference><fes:Literal>{t}</fes:Literal>"
+            "</fes:PropertyIsEqualTo></fes:Filter></wfs:Query></wfs:GetFeature>"
+        )
+        post_11 = (
+            f'<wfs:GetFeature service="WFS" version="1.1.0" maxFeatures="1" '
+            f'xmlns:wfs="http://www.opengis.net/wfs" xmlns:ogc="http://www.opengis.net/ogc" {ns_ms}>'
+            '<wfs:Query typeName="ms:dzialki"><ogc:Filter><ogc:PropertyIsEqualTo>'
+            f"<ogc:PropertyName>{pole}</ogc:PropertyName><ogc:Literal>{t}</ogc:Literal>"
+            "</ogc:PropertyIsEqualTo></ogc:Filter></wfs:Query></wfs:GetFeature>"
+        )
+        get_11_filter = (
+            "<ogc:Filter xmlns:ogc=\"http://www.opengis.net/ogc\"><ogc:PropertyIsEqualTo>"
+            f"<ogc:PropertyName>{pole}</ogc:PropertyName><ogc:Literal>{t}</ogc:Literal>"
+            "</ogc:PropertyIsEqualTo></ogc:Filter>"
+        )
+        get_20_filter = (
+            '<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0"><fes:PropertyIsEqualTo>'
+            f"<fes:ValueReference>{pole}</fes:ValueReference><fes:Literal>{t}</fes:Literal>"
+            "</fes:PropertyIsEqualTo></fes:Filter>"
+        )
+        return [
+            ("POST WFS 2.0", {"data": post_20.encode("utf-8")}),
+            ("POST WFS 1.1", {"data": post_11.encode("utf-8")}),
+            ("GET WFS 1.1", {"params": {"service": "WFS", "version": "1.1.0", "request": "GetFeature",
+                                        "typename": "ms:dzialki", "maxFeatures": "1", "filter": get_11_filter}}),
+            ("GET WFS 2.0", {"params": {"service": "WFS", "version": "2.0.0", "request": "GetFeature",
+                                        "typenames": "ms:dzialki", "count": "1", "filter": get_20_filter}}),
+        ]
+
     def _pobierz_z_wfs_by_id(self, teryt: str) -> Dict[str, Any]:
-        """Zapasowe pobranie działki po TERYT ze Zbiorczej usługi WFS EGiB (zgodne z klientem GUGiK)."""
-        teryt_safe = xml_escape(teryt)
+        """Zapasowe pobranie działki po TERYT ze Zbiorczej usługi WFS EGiB.
+        Atrybut z numerem działki w schemacie ms:dzialki to ID_DZIALKI."""
         headers = {**self.HEADERS, "Accept": "application/xml, text/xml, */*"}
-        pola_id = self._wykryj_pole_id_wfs()
+        pola = ["ID_DZIALKI", "ms:ID_DZIALKI"]
+        bledy: List[str] = []
 
-        ostatni_blad = "brak wyników (sprawdź czy numer TERYT istnieje)"
-        for nazwa_pola in pola_id:
-            filter_xml = (
-                '<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0">'
-                "<fes:PropertyIsEqualTo>"
-                f"<fes:ValueReference>{nazwa_pola}</fes:ValueReference>"
-                f"<fes:Literal>{teryt_safe}</fes:Literal>"
-                "</fes:PropertyIsEqualTo></fes:Filter>"
-            )
-            params = {
-                "service": "WFS",
-                "version": "2.0.0",
-                "request": "GetFeature",
-                "typenames": "ms:dzialki",
-                "filter": filter_xml,
-                "startIndex": "0",
-                "count": "1",
-            }
-            try:
-                resp = requests.get(self.WFS_EGIB_URL, params=params, headers=headers, timeout=18)
-            except Exception as err:
-                ostatni_blad = str(err)
-                continue
+        for pole in pola:
+            for opis, kwargs in self._zapytania_wfs_by_id(teryt, pole):
+                try:
+                    if "data" in kwargs:
+                        resp = requests.post(self.WFS_EGIB_URL, headers={**headers, "Content-Type": "text/xml; charset=utf-8"},
+                                             timeout=15, **kwargs)
+                    else:
+                        resp = requests.get(self.WFS_EGIB_URL, headers=headers, timeout=15, **kwargs)
+                except Exception as err:
+                    bledy.append(f"{opis}: {str(err)[:120]}")
+                    continue
 
-            if resp.status_code != 200 or not resp.text.strip():
-                ostatni_blad = f"HTTP {resp.status_code}: {resp.text[:250].strip()}"
-                continue
+                if resp.status_code != 200 or not resp.text.strip():
+                    bledy.append(f"{opis}: HTTP {resp.status_code} {self._tresc_bledu_wfs(resp.text)}")
+                    continue
+                try:
+                    root = ET.fromstring(resp.content)
+                except ET.ParseError:
+                    bledy.append(f"{opis}: odpowiedź nie jest XML ({resp.text[:100].strip()!r})")
+                    continue
+                if root.tag.endswith("ExceptionReport"):
+                    bledy.append(f"{opis}: {self._tresc_bledu_wfs(resp.text)}")
+                    continue
 
-            try:
-                root = ET.fromstring(resp.content)
-            except ET.ParseError:
-                ostatni_blad = f"nie-XML: {resp.text[:180].strip()}"
-                continue
-            if root.tag.endswith("ExceptionReport"):
-                ostatni_blad = resp.text[:250].strip()
-                continue
+                obiekty = [el for el in root.iter() if el.tag.endswith("}dzialki")]
+                if not obiekty:
+                    bledy.append(f"{opis}: brak wyników")
+                    continue
 
-            obiekty = [el for el in root.iter() if el.tag.endswith("dzialki")]
-            if not obiekty:
-                continue
+                teryt_wfs, geom_4326, wsp, pow_ha = self._parsuj_gml_feature(obiekty[0])
+                print(f"    (WFS EGiB: działka pobrana wariantem '{opis}', pole {pole})")
+                return {
+                    "teryt": teryt_wfs or teryt,
+                    "geometria": geom_4326.wkt,
+                    "wspolrzedne": list(wsp),
+                    "powierzchnia_ha": pow_ha,
+                    "zrodlo": "GUGiK Zbiorcza usługa WFS EGiB (automatyczny fallback dla ULDK)",
+                    "ostrzezenie": None,
+                }
 
-            teryt_wfs, geom_4326, wsp, pow_ha = self._parsuj_gml_feature(obiekty[0])
-            return {
-                "teryt": teryt_wfs or teryt,
-                "geometria": geom_4326.wkt,
-                "wspolrzedne": list(wsp),
-                "powierzchnia_ha": pow_ha,
-                "zrodlo": "GUGiK Zbiorcza usługa WFS EGiB (automatyczny fallback dla ULDK)",
-                "ostrzezenie": None,
-            }
-
-        raise ValueError(f"WFS EGiB nie znalazło działki {teryt} ({ostatni_blad})")
+        # Jeśli wszystkie warianty dały "brak wyników", działka najpewniej nie istnieje
+        if bledy and all(b.endswith("brak wyników") for b in bledy):
+            raise ValueError(f"WFS EGiB nie zna działki {teryt} – sprawdź numer.")
+        raise ValueError(f"WFS EGiB nie zwróciło działki {teryt}. Szczegóły: " + " || ".join(bledy[:4]))
 
     def _pobierz_z_wfs_by_xy(self, lat: float, lon: float) -> Dict[str, Any]:
         """Zapasowe pobranie działki po punkcie (lat, lon) ze Zbiorczej usługi WFS EGiB."""
@@ -321,6 +372,11 @@ class Dane_Dzialki:
     def pobierz_dane_dzialki(self) -> Dict[str, Any]:
         # Tryb 1: Użytkownik podał numer TERYT
         if self.id_dzialki:
+            if not WZOR_ID_DZIALKI.match(self.id_dzialki):
+                raise DzialkaNieIstnieje(
+                    f"Niepoprawny numer działki: {self.id_dzialki}. "
+                    "Wymagany format to WWPPGG_R.OOOO.NR, np. 141201_1.0001.123/4."
+                )
             klucz = f"v2_id_{self.id_dzialki}"
             z_cache = _BezpiecznyCache.wczytaj(self.CACHE_FILE, klucz)
             if z_cache is not None:
@@ -337,8 +393,14 @@ class Dane_Dzialki:
                 resp = requests.get(self.ULDK_URL, params=params, headers=self.HEADERS, timeout=12)
                 resp.raise_for_status()
                 linie = [l.strip() for l in resp.text.strip().splitlines() if l.strip()]
+                if linie and linie[0].startswith("-1"):
+                    # jednoznaczna odpowiedź ULDK "brak wyników" - działka nie istnieje
+                    raise DzialkaNieIstnieje(
+                        f"Działka {self.id_dzialki} nie istnieje w ewidencji gruntów (ULDK GUGiK). "
+                        "Sprawdź numer albo wskaż działkę na mapie."
+                    )
                 if len(linie) < 2 or linie[0].split()[0] != "0":
-                    raise ValueError(f"Nie znaleziono działki o ID: {self.id_dzialki}")
+                    raise ValueError(f"Nieczytelna odpowiedź ULDK dla działki {self.id_dzialki}")
 
                 geom_wkt, wsp, pow_ha = self._parsuj_wkt_2180(linie[1])
                 wynik = {
@@ -352,6 +414,8 @@ class Dane_Dzialki:
                 _BezpiecznyCache.zapisz(self.CACHE_FILE, klucz, wynik)
                 wynik["wspolrzedne"] = wsp
                 return wynik
+            except DzialkaNieIstnieje:
+                raise  # ULDK odpowiedziało, że działki nie ma - nie ma sensu pytać innych usług
             except Exception as uldk_err:
                 # Plan B: Zbiorcza usługa WFS EGiB (działa nawet przy blokadzie IP w ULDK)
                 try:
@@ -370,6 +434,8 @@ class Dane_Dzialki:
                         )
 
         # Tryb 2: Użytkownik wskazał punkt na mapie (lat, lon)
+        if self.wspolrzedne is None:
+            raise ValueError("Podaj numer działki (TERYT) albo współrzędne punktu (lat, lon).")
         lat, lon = self.wspolrzedne
         klucz_xy = f"v2_xy_{round(lat, 5)}_{round(lon, 5)}"
         z_cache = _BezpiecznyCache.wczytaj(self.CACHE_FILE, klucz_xy)
@@ -817,7 +883,11 @@ if __name__ == "__main__":
             data_analizy=arg_data,
         )
 
-    wynik = przetworz_ankiete(ankieta)
+    try:
+        wynik = przetworz_ankiete(ankieta)
+    except (DzialkaNieIstnieje, RuntimeError, ValueError) as err:
+        print(f"\nBŁĄD: {err}")
+        sys.exit(1)
 
     print("\n--- WYNIK ANALIZY ---")
     print(f"TERYT: {wynik.teryt} | wsp: {wynik.wspolrzedne} | pow: {wynik.powierzchnia_ha} ha")
