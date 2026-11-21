@@ -7,6 +7,9 @@
 MODRDY DO ROBOTY
 
 Wojciech
+Mateusz
+
+ja kiba
 
 ## Getting started
 
