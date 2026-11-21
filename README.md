@@ -9,7 +9,9 @@ MODRDY DO ROBOTY
 Wojciech
 Mateusz
 
-ja kiba
+# Co robi Kuba:
+    Zbieranm dane 
+
 
 ## Getting started
 
