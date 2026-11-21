@@ -86,16 +86,14 @@
     </div>
 
     <script type="py">
-import asyncio
 from dataclasses import dataclass
 from html import escape
 import json
 import re
 from pyodide.ffi import create_once_callable, create_proxy, to_js
-from pyodide.http import pyfetch
 from pyscript import document, when, window
 
-API_ADRESY = "/api/adresy"  # wspólny plik z listą na serwerze (też dla indexadv.html)
+STORAGE_KEY = "dzialki_sesja"  # sessionStorage: wspólne z indexadv.html, tylko dla tej karty przeglądarki
 SEPARATORS = {"_", ".", " "}
 
 # Format identyfikatora działki ewidencyjnej wg rozporządzenia ws. EGiB:
@@ -424,48 +422,32 @@ def populate_crop_datalist() -> None:
     )
 
 
-# Lista jako surowe słowniki z serwera: {"idx", "plon", "adres", "lat", "lng"}.
-# Nie odrzucamy wpisów dodanych na mapie - przy zapisie wysyłamy całą listę z powrotem.
+# Lista jako słowniki: {"idx", "plon", "adres", "lat", "lng"} - ten sam format co na stronie z mapą.
+# sessionStorage: dane widzi tylko bieżąca karta przeglądarki i znikają po jej zamknięciu.
 saved_addresses: list[dict] = []
-loaded = False
 
 
 def set_error(text: str) -> None:
     document.getElementById("error-msg").textContent = text
 
 
-async def reload_from_server() -> None:
-    """Pobiera aktualną listę z serwera (przy starcie i po powrocie strzałką wstecz)."""
-    global saved_addresses, loaded
+def load_from_session() -> None:
+    """Wczytuje listę z pamięci sesji (przy starcie i po powrocie strzałką wstecz)."""
+    global saved_addresses
     try:
-        resp = await pyfetch(API_ADRESY, cache="no-store")
-        if not resp.ok:
-            raise RuntimeError(resp.status)
-        data = await resp.json()
+        raw = window.sessionStorage.getItem(STORAGE_KEY)
+        data = json.loads(raw) if raw else []
         saved_addresses = [d for d in data if isinstance(d, dict)]
-        loaded = True
-        submit_btn.disabled = False
-        submit_btn.textContent = "Zapisz adres"
     except Exception:
-        set_error("Nie udało się wczytać zapisanych działek z serwera.")
+        saved_addresses = []
     render_addresses()
 
 
-async def save_to_server() -> bool:
-    """Wysyła całą listę na serwer; zwraca True, jeśli się udało."""
+def save_to_session() -> None:
     try:
-        resp = await pyfetch(
-            API_ADRESY,
-            method="PUT",
-            headers={"Content-Type": "application/json"},
-            body=json.dumps(saved_addresses),
-        )
-        if not resp.ok:
-            raise RuntimeError(resp.status)
-        return True
+        window.sessionStorage.setItem(STORAGE_KEY, json.dumps(saved_addresses))
     except Exception:
-        set_error("Nie udało się zapisać na serwerze – spróbuj ponownie.")
-        return False
+        set_error("Nie udało się zapisać listy w przeglądarce.")
 
 
 def build_python_export() -> str:
@@ -545,7 +527,7 @@ def handle_plon_input(event) -> None:
 
 
 @when("submit", "#address-form")
-async def handle_submit(event) -> None:
+def handle_submit(event) -> None:
     event.preventDefault()
     error_el = document.getElementById("error-msg")
     error_el.textContent = ""
@@ -561,17 +543,10 @@ async def handle_submit(event) -> None:
     except ValueError as err:
         error_el.textContent = str(err)
         return
-    if not loaded:
-        error_el.textContent = "Lista jeszcze się wczytuje – spróbuj za chwilę."
-        return
-
     saved_addresses.append({"idx": address.idx, "plon": address.plon, "adres": "", "lat": None, "lng": None})
+    save_to_session()
     render_addresses()
-    if await save_to_server():
-        document.getElementById("address-form").reset()
-    else:
-        saved_addresses.pop()
-        render_addresses()
+    document.getElementById("address-form").reset()
 
 
 @when("click", "#export-py-btn")
@@ -601,15 +576,10 @@ def handle_export_py(event) -> None:
 
 
 @when("click", "#clear-btn")
-async def handle_clear(event) -> None:
-    if not loaded:
-        return
-    backup = list(saved_addresses)
+def handle_clear(event) -> None:
     saved_addresses.clear()
+    save_to_session()
     render_addresses()
-    if not await save_to_server():
-        saved_addresses.extend(backup)
-        render_addresses()
 
 
 # Inicjalizacja listy gatunków i odblokowanie formularza po załadowaniu Pyodide
@@ -619,17 +589,18 @@ if idx_input.value:
     idx_input.value = format_parcel_id(idx_input.value)
 
 submit_btn = document.getElementById("submit-btn")
-submit_btn.textContent = "Wczytywanie listy..."
+submit_btn.disabled = False
+submit_btn.textContent = "Zapisz adres"
 
 
 def handle_pageshow(event) -> None:
-    # powrót strzałką "wstecz" z pamięci przeglądarki -> odśwież listę z serwera
+    # powrót strzałką "wstecz" z pamięci przeglądarki -> odśwież listę (zmiany ze strony z mapą)
     if event.persisted:
-        asyncio.ensure_future(reload_from_server())
+        load_from_session()
 
 
 window.addEventListener("pageshow", create_proxy(handle_pageshow))
-asyncio.ensure_future(reload_from_server())
+load_from_session()
     </script>
 </body>
 </html>
