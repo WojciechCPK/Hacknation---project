@@ -86,14 +86,16 @@
     </div>
 
     <script type="py">
-from dataclasses import asdict, dataclass
+import asyncio
+from dataclasses import dataclass
 from html import escape
 import json
 import re
-from pyodide.ffi import create_once_callable, to_js
+from pyodide.ffi import create_once_callable, create_proxy, to_js
+from pyodide.http import pyfetch
 from pyscript import document, when, window
 
-STORAGE_KEY = "pyscript_saved_addresses"
+API_ADRESY = "/api/adresy"  # wspólny plik z listą na serwerze (też dla indexadv.html)
 SEPARATORS = {"_", ".", " "}
 
 # Format identyfikatora działki ewidencyjnej wg rozporządzenia ws. EGiB:
@@ -422,33 +424,48 @@ def populate_crop_datalist() -> None:
     )
 
 
-def load_addresses() -> list[Address]:
-    try:
-        raw = window.localStorage.getItem(STORAGE_KEY)
-        if raw:
-            loaded: list[Address] = []
-            for item in json.loads(raw):
-                if (
-                    isinstance(item, dict)
-                    and isinstance(item.get("idx"), str)
-                    and isinstance(item.get("plon"), str)
-                ):
-                    try:
-                        loaded.append(Address(idx=item["idx"], plon=item["plon"]))
-                    except ValueError:
-                        continue
-            return loaded
-    except Exception:
-        pass
-    return []
+# Lista jako surowe słowniki z serwera: {"idx", "plon", "adres", "lat", "lng"}.
+# Nie odrzucamy wpisów dodanych na mapie - przy zapisie wysyłamy całą listę z powrotem.
+saved_addresses: list[dict] = []
+loaded = False
 
 
-def persist_addresses() -> None:
+def set_error(text: str) -> None:
+    document.getElementById("error-msg").textContent = text
+
+
+async def reload_from_server() -> None:
+    """Pobiera aktualną listę z serwera (przy starcie i po powrocie strzałką wstecz)."""
+    global saved_addresses, loaded
     try:
-        payload = json.dumps([asdict(a) for a in saved_addresses])
-        window.localStorage.setItem(STORAGE_KEY, payload)
+        resp = await pyfetch(API_ADRESY, cache="no-store")
+        if not resp.ok:
+            raise RuntimeError(resp.status)
+        data = await resp.json()
+        saved_addresses = [d for d in data if isinstance(d, dict)]
+        loaded = True
+        submit_btn.disabled = False
+        submit_btn.textContent = "Zapisz adres"
     except Exception:
-        pass
+        set_error("Nie udało się wczytać zapisanych działek z serwera.")
+    render_addresses()
+
+
+async def save_to_server() -> bool:
+    """Wysyła całą listę na serwer; zwraca True, jeśli się udało."""
+    try:
+        resp = await pyfetch(
+            API_ADRESY,
+            method="PUT",
+            headers={"Content-Type": "application/json"},
+            body=json.dumps(saved_addresses),
+        )
+        if not resp.ok:
+            raise RuntimeError(resp.status)
+        return True
+    except Exception:
+        set_error("Nie udało się zapisać na serwerze – spróbuj ponownie.")
+        return False
 
 
 def build_python_export() -> str:
@@ -465,7 +482,7 @@ def build_python_export() -> str:
         "saved_addresses: list[Address] = [",
     ]
     for addr in saved_addresses:
-        lines.append(f"    {addr!r},")
+        lines.append(f"    Address(idx={addr.get('idx', '')!r}, plon={addr.get('plon', '')!r}),")
     lines.extend(
         [
             "]",
@@ -493,16 +510,14 @@ def render_addresses() -> None:
 
     cards = [
         f'<div class="card">'
-        f"<strong>{escape(addr.idx)}</strong>"
-        f'<div class="crop-line">Plon: {escape(addr.plon)}</div>'
-        f"<code>{escape(repr(addr))}</code>"
-        f"</div>"
+        f"<strong>{escape(str(addr.get('idx', '')))}</strong>"
+        f'<div class="crop-line">Plon: {escape(str(addr.get("plon", "")))}</div>'
+        + (f"<code>{escape(str(addr['adres']))}</code>" if addr.get("adres") else "")
+        + "</div>"
         for addr in saved_addresses
     ]
     list_el.innerHTML = "".join(cards)
 
-
-saved_addresses: list[Address] = load_addresses()
 
 
 @when("input", "#idx")
@@ -530,7 +545,7 @@ def handle_plon_input(event) -> None:
 
 
 @when("submit", "#address-form")
-def handle_submit(event) -> None:
+async def handle_submit(event) -> None:
     event.preventDefault()
     error_el = document.getElementById("error-msg")
     error_el.textContent = ""
@@ -546,11 +561,17 @@ def handle_submit(event) -> None:
     except ValueError as err:
         error_el.textContent = str(err)
         return
+    if not loaded:
+        error_el.textContent = "Lista jeszcze się wczytuje – spróbuj za chwilę."
+        return
 
-    saved_addresses.append(address)
-    persist_addresses()
+    saved_addresses.append({"idx": address.idx, "plon": address.plon, "adres": "", "lat": None, "lng": None})
     render_addresses()
-    document.getElementById("address-form").reset()
+    if await save_to_server():
+        document.getElementById("address-form").reset()
+    else:
+        saved_addresses.pop()
+        render_addresses()
 
 
 @when("click", "#export-py-btn")
@@ -580,10 +601,15 @@ def handle_export_py(event) -> None:
 
 
 @when("click", "#clear-btn")
-def handle_clear(event) -> None:
+async def handle_clear(event) -> None:
+    if not loaded:
+        return
+    backup = list(saved_addresses)
     saved_addresses.clear()
-    persist_addresses()
     render_addresses()
+    if not await save_to_server():
+        saved_addresses.extend(backup)
+        render_addresses()
 
 
 # Inicjalizacja listy gatunków i odblokowanie formularza po załadowaniu Pyodide
@@ -593,9 +619,17 @@ if idx_input.value:
     idx_input.value = format_parcel_id(idx_input.value)
 
 submit_btn = document.getElementById("submit-btn")
-submit_btn.disabled = False
-submit_btn.textContent = "Zapisz adres"
-render_addresses()
+submit_btn.textContent = "Wczytywanie listy..."
+
+
+def handle_pageshow(event) -> None:
+    # powrót strzałką "wstecz" z pamięci przeglądarki -> odśwież listę z serwera
+    if event.persisted:
+        asyncio.ensure_future(reload_from_server())
+
+
+window.addEventListener("pageshow", create_proxy(handle_pageshow))
+asyncio.ensure_future(reload_from_server())
     </script>
 </body>
 </html>
