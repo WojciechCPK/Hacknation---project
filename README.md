@@ -3,6 +3,7 @@
 MODRDY DO ROBOTY
 
 Wojciech
+Mateusz
 
 ## Getting started
 
