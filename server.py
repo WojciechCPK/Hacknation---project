@@ -90,25 +90,27 @@ async def analiza(uprawa: str, teryt: str | None = None,
     # raport = WaterDecisionEngine().evaluate_parcel(wejscie)
 
     # # --- 6. Odpowiedź dla strony ---
-    # return {
-    #     "dzialka": {"teryt": teryt_found, "geometria": mapping(geom)},
-    #     "uprawa": uprawa,
-    #     "data_analizy": data.isoformat(),
-    #     "ocena": {
-    #         "ryzyko_suszy": raport.drought_risk_level,
-    #         "bilans_wodny_30d_mm": raport.water_balance_30d_mm,
-    #         "podatnosc_historyczna": raport.historical_vulnerability,
-    #         "uzasadnienie": raport.status_justifications,
+    # return JSONResponse(
+    #     status_code=200,
+    #     content={
+    #         "dzialka": {"teryt": teryt_found, "geometria": mapping(geom)},
+    #         "uprawa": uprawa,
+    #         "data_analizy": data.isoformat(),
+    #         "ocena": {
+    #             "ryzyko_suszy": raport.drought_risk_level,
+    #             "bilans_wodny_30d_mm": raport.water_balance_30d_mm,
+    #             "podatnosc_historyczna": raport.historical_vulnerability,
+    #             "uzasadnienie": raport.status_justifications,
+    #         },
+    #         "rekomendacje": {
+    #             "retencyjne": raport.retention_recommendations,
+    #             "agrotechniczne": raport.agrotech_recommendations,
+    #             "nawadnianie": raport.irrigation_recommendation,
+    #         },
+    #         "zrodla": raport.data_sources_used,
+    #         "ograniczenia": raport.limitations_and_uncertainty,
     #     },
-    #     "rekomendacje": {
-    #         "retencyjne": raport.retention_recommendations,
-    #         "agrotechniczne": raport.agrotech_recommendations,
-    #         "nawadnianie": raport.irrigation_recommendation,
-    #     },
-    #     "zrodla": raport.data_sources_used,
-    #     "ograniczenia": raport.limitations_and_uncertainty,
-    # }
-
+    # )
 
 
 # @app.exception_handler(DzialkaNieZnaleziona)
