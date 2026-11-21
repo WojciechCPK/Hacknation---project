@@ -1,4 +1,6 @@
 # Uruchomienie:  uv run uvicorn server:app --reload   ->  http://localhost:8000
+import json
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
@@ -8,6 +10,7 @@ import requests
 from fastapi import FastAPI, HTTPException, Request as HttpRequest
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, Field
 from shapely import wkt
 from shapely.geometry import mapping
 
@@ -55,7 +58,7 @@ async def _400(request, exc):
 
 @app.middleware("http")
 async def rate_limit(http_req: HttpRequest, call_next):
-    if not http_req.url.path.startswith("/api/"):
+    if http_req.url.path != "/api/analiza":  # limit tylko na ciężką analizę
         return await call_next(http_req)
 
     client_id = http_req.client.host if http_req.client else "unknown"
@@ -111,13 +114,59 @@ def bezpiecznie(nazwa: str, funkcja, ograniczenia: list[str]):
 
 # ---------- Endpointy ----------
 
+# "no-store": przeglądarka po strzałce "wstecz" wczyta stronę od nowa, z aktualną listą
+BEZ_CACHE = {"Cache-Control": "no-store"}
+
+
 @app.get("/")
 def strona():
-    return FileResponse(FOLDER / "index.html")
+    return FileResponse(FOLDER / "index.html", headers=BEZ_CACHE)
+
 
 @app.get("/indexadv.html")
 def strona_adv():
-    return FileResponse(FOLDER / "indexadv.html")
+    return FileResponse(FOLDER / "indexadv.html", headers=BEZ_CACHE)
+
+
+# ---------- Wspólna lista zapisanych działek (plik JSON, obie strony) ----------
+
+PLIK_ADRESOW = FOLDER / "zapisane_adresy.json"
+blokada_pliku = threading.Lock()
+
+
+class Adres(BaseModel):
+    idx: str = Field(min_length=1, max_length=100)      # numer działki
+    plon: str = Field(min_length=1, max_length=200)     # uprawa
+    adres: str = Field(default="", max_length=300)      # opcjonalnie: adres z mapy
+    lat: float | None = None
+    lng: float | None = None
+
+
+def wczytaj_adresy() -> list[dict]:
+    try:
+        dane = json.loads(PLIK_ADRESOW.read_text(encoding="utf-8"))
+        return dane if isinstance(dane, list) else []
+    except (FileNotFoundError, json.JSONDecodeError):
+        return []
+
+
+@app.get("/api/adresy")
+def lista_adresow():
+    with blokada_pliku:
+        return wczytaj_adresy()
+
+
+@app.put("/api/adresy")
+def zapisz_adresy(adresy: list[Adres]):
+    """Strona wysyła całą aktualną listę - serwer zapisuje ją do pliku."""
+    if len(adresy) > 1000:
+        raise HTTPException(400, "Za dużo zapisanych działek (maks. 1000)")
+    dane = [a.model_dump() for a in adresy]
+    with blokada_pliku:
+        tmp = PLIK_ADRESOW.with_suffix(".tmp")   # zapis przez plik tymczasowy - plik nie uszkodzi się przy awarii
+        tmp.write_text(json.dumps(dane, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(PLIK_ADRESOW)
+    return dane
 
 
 @app.get("/api/analiza")
