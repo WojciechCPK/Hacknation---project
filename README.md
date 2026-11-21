@@ -1,5 +1,9 @@
 # Hacknation ula kto to czyta ten gej
 
+# Malmony Milijon
+:D
+# TO moja Malmo reakcja
+
 MODRDY DO ROBOTY
 
 Wojciech
