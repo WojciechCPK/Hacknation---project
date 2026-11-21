@@ -1,5 +1,5 @@
 from datetime import date, timedelta
-from typing import Tuple, Dict, Any
+from typing import Tuple, Dict, Any, cast
 import json
 import os
 import sqlite3
@@ -301,8 +301,8 @@ def przetworz_ankiete(ankieta: Dane_Z_Ankiet, data_analizy: date = date.today())
         uprawa=ankieta.plon,
         geometria=geom_wkt,
         powierzchnia_ha=powierzchnia_ha,
-        nachylenie_sr=rzezba["nachylenie_sr"],
-        ekspozycja=rzezba["ekspozycja"],
+        nachylenie_sr=cast(float, rzezba["nachylenie_sr"]),
+        ekspozycja=str(rzezba["ekspozycja"]),
         opady_30_60d=biezace["opady_30_60d"],
         et0_30_60d=biezace["et0_30_60d"],
         prognoza_opadow_7_14d=biezace["prognoza_opadow_7_14d"],
@@ -310,8 +310,8 @@ def przetworz_ankiete(ankieta: Dane_Z_Ankiet, data_analizy: date = date.today())
         et0_sr_10l=wieloletnie["et0_sr_10l"],
         ndvi=satelita["ndvi"],
         ndwi_ndmi=satelita["ndwi_ndmi"],
-        kategoria_gleby=gleba["kategoria_gleby"],
-        prochnica_proc=gleba["prochnica_proc"],
+        kategoria_gleby=str(gleba["kategoria_gleby"]),
+        prochnica_proc=cast(float, gleba["prochnica_proc"]),
         odl_od_wody_m=odl_wody,
     )
 
