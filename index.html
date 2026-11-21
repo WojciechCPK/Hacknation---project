@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Zapisywanie adresów (PyScript)</title>
+
+    <!-- PyScript 2026.7.2 runtime -->
+    <link rel="stylesheet" href="https://pyscript.net/releases/2026.7.2/core.css">
+    <script type="module" src="https://pyscript.net/releases/2026.7.2/core.js"></script>
+
+    <style>
+        body { font-family: system-ui, sans-serif; max-width: 500px; margin: 2rem auto; padding: 0 1rem; }
+        form { display: flex; flex-direction: column; gap: 0.75rem; margin-bottom: 2rem; }
+        label { display: flex; flex-direction: column; font-weight: 600; font-size: 0.9rem; }
+        input { padding: 0.5rem; margin-top: 0.25rem; border: 1px solid #ccc; border-radius: 4px; font-size: 1rem; }
+        .hint { font-size: 0.8rem; color: #64748b; margin-top: 0.25rem; font-weight: 400; line-height: 1.4; }
+        .error { color: #dc2626; font-size: 0.85rem; margin: 0; min-height: 1.2em; }
+        button, .map-btn { padding: 0.6rem; border: none; border-radius: 4px; cursor: pointer; font-size: 1rem; text-align: center; text-decoration: none; display: block; }
+        button { background: #2563eb; color: white; }
+        button:hover:not(:disabled) { background: #1d4ed8; }
+        button:disabled { background: #94a3b8; color: white; cursor: not-allowed; }
+        .map-btn { background: #0f766e; color: white; }
+        .map-btn:hover { background: #115e59; }
+        .header-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem; }
+        .header-row h2 { margin: 0; }
+        .header-actions { display: flex; gap: 0.5rem; }
+        .secondary, .export-btn { padding: 0.35rem 0.7rem; font-size: 0.85rem; }
+        .secondary { background: #e2e8f0; color: #334155; }
+        .secondary:hover:not(:disabled) { background: #cbd5e1; }
+        .export-btn { background: #16a34a; color: white; }
+        .export-btn:hover:not(:disabled) { background: #15803d; }
+        .card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 0.75rem 1rem; margin-bottom: 0.75rem; }
+        .card .crop-line { margin-top: 0.25rem; color: #0f766e; font-weight: 500; }
+        .card code { display: block; margin-top: 0.5rem; font-size: 0.8rem; color: #475569; word-break: break-all; }
+    </style>
+</head>
+<body>
+    <h1>Wprowadź adres</h1>
+    <form id="address-form" novalidate>
+        <label>
+            Identyfikator ewidencyjny działki
+            <input
+                id="idx"
+                type="text"
+                autocomplete="off"
+                placeholder="np. 141201_1.0001.123/4"
+                required
+            >
+            <span class="hint">
+                Wpisuj same cyfry — znaki <strong>_</strong> i <strong>.</strong> dodadzą się same.<br>
+                Dla arkusza mapy wpisz <strong>AR</strong> + numer i naciśnij <strong>Spację</strong> przed numerem działki (np. <em>02640110001ar1 12/3</em>).
+            </span>
+        </label>
+
+        <label>
+            Plon (rodzaj uprawy)
+            <input
+                id="plon"
+                type="text"
+                list="kr-crops"
+                autocomplete="off"
+                placeholder="np. Pszenica zwyczajna ozima, Rzepak ozimy, Ziemniak..."
+                required
+            >
+            <datalist id="kr-crops"></datalist>
+            <span class="hint">
+                Wybierz lub wpisz gatunek z Krajowego Rejestru roślin uprawnych (COBORU): rośliny rolnicze, warzywne lub sadownicze.
+            </span>
+        </label>
+
+        <p id="error-msg" class="error" role="alert"></p>
+        <button type="submit" id="submit-btn" disabled>Ładowanie Pythona...</button>
+        <a href="indexadv.html" class="map-btn">Wybierz działkę z mapy</a>
+    </form>
+
+    <div class="header-row">
+        <h2>Zapisane adresy (<span id="count">0</span>)</h2>
+        <div class="header-actions">
+            <button type="button" id="export-py-btn" class="export-btn" disabled>Pobierz .py</button>
+            <button type="button" id="clear-btn" class="secondary" disabled>Wyczyść wszystko</button>
+        </div>
+    </div>
+    <div id="address-list">
+        <p>Brak zapisanych adresów.</p>
+    </div>
+
+    <script type="py">
+from dataclasses import asdict, dataclass
+from html import escape
+import json
+import re
+from pyodide.ffi import create_once_callable, to_js
+from pyscript import document, when, window
+
+STORAGE_KEY = "pyscript_saved_addresses"
+SEPARATORS = {"_", ".", " "}
+
+# Format identyfikatora działki ewidencyjnej wg rozporządzenia ws. EGiB:
+# WWPPGG_R.XXXX.NDZ lub WWPPGG_R.XXXX.AR_NR.NDZ
+PARCEL_ID_PATTERN = re.compile(
+    r"^(?:0[2468]|[12][02468]|3[02])\d{4}_[1-589]\.\d{4}\.(?:AR_[A-Za-z0-9-]+\.)?[1-9]\d*(?:/[1-9]\d*)?$"
+)
+
+# Gatunki roślin uprawnych z Krajowego Rejestru (COBORU):
+# rośliny rolnicze, warzywne i sadownicze
+KR_CROPS: tuple[str, ...] = (
+    # Rośliny rolnicze – zbożowe
+    "Gryka zwyczajna",
+    "Jęczmień jary",
+    "Jęczmień ozimy",
+    "Kukurydza",
+    "Owies nagi",
+    "Owies zwyczajny",
+    "Proso zwyczajne",
+    "Pszenica orkisz",
+    "Pszenica twarda",
+    "Pszenica zwyczajna jara",
+    "Pszenica zwyczajna ozima",
+    "Pszenżyto jare",
+    "Pszenżyto ozime",
+    "Sorgo",
+    "Żyto jare",
+    "Żyto ozime",
+    # Rośliny rolnicze – okopowe, oleiste, włókniste i specjalne
+    "Brukiew",
+    "Burak cukrowy",
+    "Burak pastewny",
+    "Chmiel zwyczajny",
+    "Cykoria korzeniowa",
+    "Facelia błękitna",
+    "Gorczyca biała",
+    "Gorczyca sarepska",
+    "Kapusta pastewna",
+    "Kminek zwyczajny",
+    "Konopie siewne",
+    "Len zwyczajny",
+    "Lnianka siewna",
+    "Mak lekarski",
+    "Marchew pastewna",
+    "Rzepa ścierniskowa",
+    "Rzepak jary",
+    "Rzepak ozimy",
+    "Rzepik jary",
+    "Rzepik ozimy",
+    "Rzodkiew oleista",
+    "Słonecznik zwyczajny",
+    "Soja",
+    "Tytoń szlachetny",
+    "Ziemniak",
+    # Rośliny rolnicze – bobowate i trawy
+    "Bobik",
+    "Esparceta siewna",
+    "Festulolium",
+    "Groch siewny",
+    "Komonica zwyczajna",
+    "Koniczyna biała",
+    "Koniczyna białoróżowa",
+    "Koniczyna czerwona",
+    "Koniczyna krwistoczerwona",
+    "Koniczyna perska",
+    "Kostrzewa czerwona",
+    "Kostrzewa łąkowa",
+    "Kostrzewa owcza",
+    "Kostrzewa szczeciniasta",
+    "Kostrzewa trzcinowa",
+    "Kupkówka pospolita",
+    "Lucerna chmielowa",
+    "Lucerna mieszańcowa",
+    "Lucerna siewna",
+    "Łubin biały",
+    "Łubin wąskolistny",
+    "Łubin żółty",
+    "Mietlica biaława",
+    "Mietlica pospolita",
+    "Mietlica rozłogowa",
+    "Mozga trzcinowata",
+    "Nostrzyk biały",
+    "Rajgras wyniosły",
+    "Seradela uprawna",
+    "Soczewica jadalna",
+    "Stokłosa bezostna",
+    "Stokłosa obiedkowata",
+    "Tymotka łąkowa",
+    "Wiechlina błotna",
+    "Wiechlina łąkowa",
+    "Wiechlina zwyczajna",
+    "Wyczyniec łąkowy",
+    "Wyka kosmata",
+    "Wyka siewna",
+    "Życica mieszańcowa",
+    "Życica trwała",
+    "Życica wielokwiatowa",
+    # Rośliny warzywne
+    "Bakłażan (oberżyna)",
+    "Bób",
+    "Brokuł",
+    "Burak ćwikłowy",
+    "Burak liściowy",
+    "Cebula",
+    "Cebula siedmiolatka",
+    "Chrzan pospolity",
+    "Cykoria sałatowa",
+    "Czosnek pospolity",
+    "Dynia olbrzymia",
+    "Dynia zwyczajna",
+    "Fasola wielokwiatowa",
+    "Fasola zwykła",
+    "Groch siewny cukrowy",
+    "Groch siewny łuskowy",
+    "Jarmuż",
+    "Kalafior",
+    "Kalarepa",
+    "Kapusta brukselska",
+    "Kapusta głowiasta biała",
+    "Kapusta głowiasta czerwona",
+    "Kapusta pekińska",
+    "Kapusta włoska",
+    "Kawon (arbuz)",
+    "Koper ogrodowy",
+    "Kukurydza cukrowa",
+    "Marchew",
+    "Melon",
+    "Ogórek",
+    "Papryka roczna",
+    "Pasternak",
+    "Pietruszka korzeniowa",
+    "Pietruszka naciowa",
+    "Pomidor",
+    "Por",
+    "Rabarbar",
+    "Roszponka warzywna",
+    "Rzepa",
+    "Rzodkiew",
+    "Rzodkiewka",
+    "Sałata",
+    "Seler korzeniowy",
+    "Seler naciowy",
+    "Skorzonera",
+    "Szalotka",
+    "Szparag",
+    "Szpinak",
+    # Rośliny sadownicze
+    "Agrest",
+    "Aktinidia ostrolistna",
+    "Aronia czarnoowocowa",
+    "Borówka wysoka",
+    "Brzoskwinia",
+    "Czereśnia",
+    "Grusza",
+    "Jabłoń",
+    "Jagoda kamczacka",
+    "Jeżyna",
+    "Leszczyna",
+    "Malina",
+    "Morela",
+    "Orzech włoski",
+    "Pigwa",
+    "Pigwowiec",
+    "Porzeczka biała",
+    "Porzeczka czarna",
+    "Porzeczka czerwona",
+    "Poziomka",
+    "Śliwa",
+    "Truskawka",
+    "Winorośl",
+    "Wiśnia",
+    "Żurawina wielkoowocowa",
+)
+
+# Popularne nazwy potoczne mapowane na oficjalne nazwy gatunków z rejestru
+KR_ALIASES: dict[str, str] = {
+    "arbuz": "Kawon (arbuz)",
+    "aronia": "Aronia czarnoowocowa",
+    "bakłażan": "Bakłażan (oberżyna)",
+    "boćwina": "Burak liściowy",
+    "borówka": "Borówka wysoka",
+    "chmiel": "Chmiel zwyczajny",
+    "chrzan": "Chrzan pospolity",
+    "cukinia": "Dynia zwyczajna",
+    "czosnek": "Czosnek pospolity",
+    "facelia": "Facelia błękitna",
+    "gryka": "Gryka zwyczajna",
+    "inkarnatka": "Koniczyna krwistoczerwona",
+    "kabaczek": "Dynia zwyczajna",
+    "kawon": "Kawon (arbuz)",
+    "kminek": "Kminek zwyczajny",
+    "koniczyna łąkowa": "Koniczyna czerwona",
+    "konopie": "Konopie siewne",
+    "koper": "Koper ogrodowy",
+    "len": "Len zwyczajny",
+    "mak": "Mak lekarski",
+    "oberżyna": "Bakłażan (oberżyna)",
+    "orkisz": "Pszenica orkisz",
+    "owies": "Owies zwyczajny",
+    "papryka": "Papryka roczna",
+    "patison": "Dynia zwyczajna",
+    "proso": "Proso zwyczajne",
+    "pszenica jara": "Pszenica zwyczajna jara",
+    "pszenica ozima": "Pszenica zwyczajna ozima",
+    "rydz": "Lnianka siewna",
+    "słonecznik": "Słonecznik zwyczajny",
+    "tytoń": "Tytoń szlachetny",
+    "wężymord": "Skorzonera",
+    "wyka ozima": "Wyka kosmata",
+    "żurawina": "Żurawina wielkoowocowa",
+}
+
+KR_CROPS_LOOKUP: dict[str, str] = {
+    **{crop.casefold(): crop for crop in KR_CROPS},
+    **KR_ALIASES,
+}
+
+
+def resolve_kr_crop(raw: str) -> str:
+    cleaned = " ".join(raw.strip().split())
+    canonical = KR_CROPS_LOOKUP.get(cleaned.casefold())
+    if not canonical:
+        raise ValueError(
+            "Podany plon nie znajduje się w Krajowym Rejestrze roślin uprawnych (COBORU). "
+            "Wybierz gatunek z listy podpowiedzi."
+        )
+    return canonical
+
+
+def sanitize_ndz(value: str) -> str:
+    cleaned = re.sub(r"[^0-9/]", "", value)
+    if "/" in cleaned:
+        main, sub = cleaned.split("/", 1)
+        sub = sub.replace("/", "")
+        return f"{main}/{sub}" if main else ""
+    return cleaned
+
+
+def format_parcel_id(raw: str) -> str:
+    text = raw.lstrip()
+    prefix_digits: list[str] = []
+    pos = 0
+
+    # Pierwsze 11 cyfr ma stałą strukturę: WWPPGG (6) + R (1) + XXXX (4)
+    while pos < len(text) and len(prefix_digits) < 11:
+        ch = text[pos]
+        if ch.isdigit():
+            prefix_digits.append(ch)
+        pos += 1
+
+    digits = "".join(prefix_digits)
+    if len(digits) <= 6:
+        return digits
+    if len(digits) == 7:
+        return f"{digits[:6]}_{digits[6]}"
+
+    base = f"{digits[:6]}_{digits[6]}.{digits[7:11]}"
+    if len(digits) < 11:
+        return base
+
+    rest = text[pos:].lstrip("._ ")
+    if not rest:
+        return base
+
+    rest_upper = rest.upper()
+    if rest_upper.startswith("A"):
+        if len(rest_upper) == 1 or not rest_upper.startswith("AR"):
+            return f"{base}.A"
+
+        after_ar = rest[2:].lstrip("_ ")
+        if not after_ar:
+            return f"{base}.AR"
+
+        # Spacja lub kropka oddziela numer arkusza (NR) od numeru działki (NDZ)
+        parts = re.split(r"[.\s]+", after_ar, maxsplit=1)
+        sheet_nr = re.sub(r"[^A-Za-z0-9-]", "", parts[0]).upper()
+        if not sheet_nr:
+            return f"{base}.AR"
+
+        if len(parts) == 1:
+            return f"{base}.AR_{sheet_nr}"
+
+        ndz = sanitize_ndz(parts[1])
+        return f"{base}.AR_{sheet_nr}.{ndz}"
+
+    ndz = sanitize_ndz(rest)
+    return f"{base}.{ndz}" if ndz else base
+
+
+def count_non_separators(text: str) -> int:
+    return sum(1 for ch in text if ch not in SEPARATORS)
+
+
+def position_after_non_separators(text: str, count: int) -> int:
+    if count <= 0:
+        return 0
+    seen = 0
+    for i, ch in enumerate(text):
+        if ch not in SEPARATORS:
+            seen += 1
+            if seen == count:
+                return i + 1
+    return len(text)
+
+
+@dataclass
+class Address:
+    idx: str
+    plon: str
+
+    def __post_init__(self) -> None:
+        self.idx = self.idx.strip()
+        if not PARCEL_ID_PATTERN.fullmatch(self.idx):
+            raise ValueError(
+                "Niepoprawny identyfikator działki. Wymagany format to "
+                "WWPPGG_R.XXXX.NDZ lub WWPPGG_R.XXXX.AR_NR.NDZ "
+                "(np. 141201_1.0001.123/4)."
+            )
+        self.plon = resolve_kr_crop(self.plon)
+
+
+def populate_crop_datalist() -> None:
+    datalist = document.getElementById("kr-crops")
+    datalist.innerHTML = "".join(
+        f'<option value="{escape(crop)}"></option>' for crop in sorted(KR_CROPS)
+    )
+
+
+def load_addresses() -> list[Address]:
+    try:
+        raw = window.localStorage.getItem(STORAGE_KEY)
+        if raw:
+            loaded: list[Address] = []
+            for item in json.loads(raw):
+                if (
+                    isinstance(item, dict)
+                    and isinstance(item.get("idx"), str)
+                    and isinstance(item.get("plon"), str)
+                ):
+                    try:
+                        loaded.append(Address(idx=item["idx"], plon=item["plon"]))
+                    except ValueError:
+                        continue
+            return loaded
+    except Exception:
+        pass
+    return []
+
+
+def persist_addresses() -> None:
+    try:
+        payload = json.dumps([asdict(a) for a in saved_addresses])
+        window.localStorage.setItem(STORAGE_KEY, payload)
+    except Exception:
+        pass
+
+
+def build_python_export() -> str:
+    lines = [
+        "from dataclasses import dataclass",
+        "",
+        "",
+        "@dataclass",
+        "class Address:",
+        "    idx: str",
+        "    plon: str",
+        "",
+        "",
+        "saved_addresses: list[Address] = [",
+    ]
+    for addr in saved_addresses:
+        lines.append(f"    {addr!r},")
+    lines.extend(
+        [
+            "]",
+            "",
+            "",
+            'if __name__ == "__main__":',
+            "    for address in saved_addresses:",
+            "        print(address)",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def render_addresses() -> None:
+    has_items = len(saved_addresses) > 0
+    document.getElementById("count").textContent = str(len(saved_addresses))
+    document.getElementById("clear-btn").disabled = not has_items
+    document.getElementById("export-py-btn").disabled = not has_items
+    list_el = document.getElementById("address-list")
+
+    if not saved_addresses:
+        list_el.innerHTML = "<p>Brak zapisanych adresów.</p>"
+        return
+
+    cards = [
+        f'<div class="card">'
+        f"<strong>{escape(addr.idx)}</strong>"
+        f'<div class="crop-line">Plon: {escape(addr.plon)}</div>'
+        f"<code>{escape(repr(addr))}</code>"
+        f"</div>"
+        for addr in saved_addresses
+    ]
+    list_el.innerHTML = "".join(cards)
+
+
+saved_addresses: list[Address] = load_addresses()
+
+
+@when("input", "#idx")
+def handle_idx_input(event) -> None:
+    document.getElementById("error-msg").textContent = ""
+    input_el = event.target
+    raw = input_el.value
+    formatted = format_parcel_id(raw)
+
+    if formatted != raw:
+        cursor = input_el.selectionStart
+        input_el.value = formatted
+        if cursor is not None:
+            if cursor >= len(raw):
+                new_pos = len(formatted)
+            else:
+                non_sep = count_non_separators(raw[:cursor])
+                new_pos = position_after_non_separators(formatted, non_sep)
+            input_el.setSelectionRange(new_pos, new_pos)
+
+
+@when("input", "#plon")
+def handle_plon_input(event) -> None:
+    document.getElementById("error-msg").textContent = ""
+
+
+@when("submit", "#address-form")
+def handle_submit(event) -> None:
+    event.preventDefault()
+    error_el = document.getElementById("error-msg")
+    error_el.textContent = ""
+
+    idx_el = document.getElementById("idx")
+    plon_el = document.getElementById("plon")
+
+    formatted_idx = format_parcel_id(idx_el.value)
+    idx_el.value = formatted_idx
+
+    try:
+        address = Address(idx=formatted_idx, plon=plon_el.value)
+    except ValueError as err:
+        error_el.textContent = str(err)
+        return
+
+    saved_addresses.append(address)
+    persist_addresses()
+    render_addresses()
+    document.getElementById("address-form").reset()
+
+
+@when("click", "#export-py-btn")
+def handle_export_py(event) -> None:
+    if not saved_addresses:
+        return
+
+    content = build_python_export()
+    blob = window.Blob.new(
+        to_js([content]),
+        to_js(
+            {"type": "text/x-python;charset=utf-8"},
+            dict_converter=window.Object.fromEntries,
+        ),
+    )
+    url = window.URL.createObjectURL(blob)
+    link = document.createElement("a")
+    link.href = url
+    link.download = "zapisane_adresy.py"
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.setTimeout(
+        create_once_callable(lambda: window.URL.revokeObjectURL(url)),
+        1000,
+    )
+
+
+@when("click", "#clear-btn")
+def handle_clear(event) -> None:
+    saved_addresses.clear()
+    persist_addresses()
+    render_addresses()
+
+
+# Inicjalizacja listy gatunków i odblokowanie formularza po załadowaniu Pyodide
+populate_crop_datalist()
+idx_input = document.getElementById("idx")
+if idx_input.value:
+    idx_input.value = format_parcel_id(idx_input.value)
+
+submit_btn = document.getElementById("submit-btn")
+submit_btn.disabled = False
+submit_btn.textContent = "Zapisz adres"
+render_addresses()
+    </script>
+</body>
+</html>
