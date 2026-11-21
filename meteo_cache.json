@@ -103,5 +103,47 @@
     ],
     "zrodlo": "Open-Meteo Archive API (reanaliza ERA5, ET0 FAO-56) (okres 2016–2025)",
     "ostrzezenie": null
+  },
+  "v3_biezace_52.23_20.92_2026-11-17_60_14": {
+    "opady_30_60d": 94.3,
+    "et0_30_60d": 76.5,
+    "prognoza_opadow_7_14d": null,
+    "zrodlo": "Open-Meteo Forecast API (opady, ET0 FAO-56, prognoza 14d)",
+    "ostrzezenia": [
+      "Tryb analizy historycznej — pominięto prognozę 14-dniową, aby uniknąć wykorzystania danych z przyszłości."
+    ]
+  },
+  "v2_sr10l_52.23_20.92_2026-11-17_60": {
+    "opady_sr_10l": 115.87,
+    "et0_sr_10l": 78.4,
+    "lata_z_deficytem_10l": 2,
+    "miesiace_najwiekszego_deficytu": [
+      "czerwiec",
+      "maj",
+      "lipiec"
+    ],
+    "zrodlo": "Open-Meteo Archive API (reanaliza ERA5, ET0 FAO-56) (okres 2016–2025)",
+    "ostrzezenie": null
+  },
+  "v3_biezace_54.52_18.54_2026-11-18_60_14": {
+    "opady_30_60d": 61.25,
+    "et0_30_60d": 58.0,
+    "prognoza_opadow_7_14d": null,
+    "zrodlo": "NASA POWER Agroclimatology API (zapasowe)",
+    "ostrzezenia": [
+      "Tryb analizy historycznej — pominięto prognozę opadów."
+    ]
+  },
+  "v2_sr10l_54.52_18.54_2026-11-18_60": {
+    "opady_sr_10l": 132.75,
+    "et0_sr_10l": 55.34,
+    "lata_z_deficytem_10l": 0,
+    "miesiace_najwiekszego_deficytu": [
+      "czerwiec",
+      "maj",
+      "sierpień"
+    ],
+    "zrodlo": "NASA POWER Agroclimatology API (zapasowe, ET0 wg Hargreavesa-Samaniego) (okres 2016–2025)",
+    "ostrzezenie": "Open-Meteo Archive przekroczyło limit — dane historyczne pobrano z zapasowego API NASA POWER (ET0 szacowane wzorem Hargreavesa-Samaniego)."
   }
 }

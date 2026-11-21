@@ -40,5 +40,17 @@
     "prochnica_proc": 4.87,
     "zrodlo": "ISRIC SoilGrids v2.0 (0–30 cm, rozdzielczość 250 m)",
     "ostrzezenie": null
+  },
+  "v2_52.2297_20.9171": {
+    "kategoria_gleby": null,
+    "prochnica_proc": null,
+    "zrodlo": "ISRIC SoilGrids v2.0 (brak pokrycia w punkcie)",
+    "ostrzezenie": "Brak danych glebowych w SoilGrids dla tej lokalizacji (działka w strefie zabudowanej lub poza maską glebową)."
+  },
+  "v2_54.5198_18.5381": {
+    "kategoria_gleby": null,
+    "prochnica_proc": null,
+    "zrodlo": "ISRIC SoilGrids v2.0 (brak pokrycia w punkcie)",
+    "ostrzezenie": "Brak danych glebowych w SoilGrids dla tej lokalizacji (działka w strefie zabudowanej lub poza maską glebową)."
   }
 }

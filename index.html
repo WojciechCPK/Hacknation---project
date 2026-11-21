@@ -31,6 +31,8 @@
         .export-btn { background: #16a34a; color: white; }
         .export-btn:hover:not(:disabled) { background: #15803d; }
         .id-format { margin-top: 0.4rem; padding: 0.6rem 0.75rem; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; font-weight: 400; font-size: 0.8rem; color: #475569; line-height: 1.45; }
+        .id-rules { margin: 0.3rem 0; padding-left: 1.1rem; }
+        .id-rules li { margin: 0.1rem 0; }
         .id-format-title { font-weight: 600; color: #334155; margin-bottom: 0.3rem; }
         .id-format-wzor { font-family: ui-monospace, monospace; font-size: 1.05rem; font-weight: 700; margin-bottom: 0.3rem; }
         .id-format-wzor .sep { color: #94a3b8; }
@@ -63,24 +65,14 @@
                 required
             >
             <div class="id-format">
-                <div class="id-format-title">Jak wygląda identyfikator działki?</div>
-                <div class="id-format-wzor">
-                    <span class="seg seg-gm">143404</span><span class="sep">_</span><span class="seg seg-typ">1</span><span class="sep">.</span><span class="seg seg-obr">0052</span><span class="sep">.</span><span class="seg seg-nr">208</span>
-                </div>
-                <ul>
-                    <li><span class="dot seg-gm"></span><strong>6 cyfr</strong> – kod gminy (województwo, powiat, gmina)</li>
-                    <li><span class="dot seg-typ"></span><strong>1 cyfra</strong> – rodzaj gminy (np. 1 – miejska, 2 – wiejska, 4/5 – miasto/wieś w gminie miejsko-wiejskiej)</li>
-                    <li><span class="dot seg-obr"></span><strong>4 cyfry</strong> – numer obrębu ewidencyjnego</li>
-                    <li><span class="dot seg-nr"></span><strong>numer działki</strong> – np. <em>208</em> albo z ukośnikiem <em>97/44</em></li>
+                Wpisz same cyfry, np. <em>14340410052208</em> – znaki _ i . dodadzą się same:
+                <strong>143404_1.0052.208</strong>
+                <ul class="id-rules">
+                    <li>numer zaczyna się od <strong>02, 04, 06 … do 32</strong> (to województwo),</li>
+                    <li>po znaku <strong>_</strong> jest jedna cyfra: <strong>1, 2, 3, 4, 5, 8 lub 9</strong>,</li>
+                    <li>na końcu jest numer działki, np. <strong>208</strong> albo <strong>97/44</strong> (ukośnik wpisz sam).</li>
                 </ul>
-                <div class="id-format-tip">
-                    Wpisuj same cyfry – znaki <strong>_</strong> i <strong>.</strong> dodadzą się same (np. <em>14340410052208</em> → <em>143404_1.0052.208</em>).
-                    Ukośnik <strong>/</strong> wpisz sam.<br>
-                    Gdy w obrębie jest arkusz mapy: wpisz <strong>ar</strong> + numer arkusza, naciśnij <strong>Spację</strong> i wpisz numer działki
-                    (np. <em>02640110001ar112 3</em> → <em>026401_1.0001.AR_112.3</em>).<br>
-                    Identyfikator znajdziesz w wypisie z rejestru gruntów, decyzji podatkowej albo na mapie
-                    (przycisk „Wybierz działkę z mapy” poniżej).
-                </div>
+                Nie znasz numeru? Wybierz działkę z mapy.
             </div>
         </label>
 

@@ -62,5 +62,19 @@
     "data_sceny": "2026-11-09",
     "zrodlo": "Sentinel-2 Earth Search (sentinel-2-c1-l2a, scena z 2026-11-09, chmury 0.0%)",
     "ostrzezenie": null
+  },
+  "v2_52.2297_20.9171_2026-11-17": {
+    "ndvi": 0.489,
+    "ndwi_ndmi": 0.138,
+    "data_sceny": "2026-11-09",
+    "zrodlo": "Sentinel-2 Earth Search (sentinel-2-c1-l2a, scena z 2026-11-09, chmury 0.0%)",
+    "ostrzezenie": null
+  },
+  "v2_54.5198_18.5381_2026-11-18": {
+    "ndvi": 0.12,
+    "ndwi_ndmi": -0.428,
+    "data_sceny": "2026-11-15",
+    "zrodlo": "Sentinel-2 Earth Search (sentinel-2-c1-l2a, scena z 2026-11-15, chmury 4.1%)",
+    "ostrzezenie": null
   }
 }
