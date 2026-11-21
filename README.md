@@ -1,6 +1,6 @@
 # Hacknation ula kto to czyta ten gej
 
-
+MODRDY DO ROBOTY
 
 ## Getting started
 
