@@ -1,6 +1,9 @@
 from datetime import date, timedelta
+from concurrent.futures import ThreadPoolExecutor
 from typing import Tuple, Dict, Optional
+from urllib.parse import quote
 import math
+import re
 import requests
 import rasterio
 from pyproj import Transformer
@@ -16,24 +19,65 @@ class Dane_RzezbyTerenu:
         self.to_2180 = Transformer.from_crs("EPSG:4326", "EPSG:2180", always_xy=True)
         self.to_4326 = Transformer.from_crs("EPSG:2180", "EPSG:4326", always_xy=True)
 
-    def _pobierz_wysokosci_gugik(self, punkty_2180) -> list[float]:
-        lista_str = ",".join(f"{n:.2f} {e:.2f}" for e, n in punkty_2180)
-        resp = requests.get(
+    @staticmethod
+    def _pobierz_krotko(url: str, params: Optional[dict] = None, limit_bajtow: int = 4096) -> str:
+        """GET, ale czyta najwyżej `limit_bajtow` odpowiedzi (nie ściąga setek KB, gdy usługa zwróci śmieci)."""
+        with requests.get(url, params=params, timeout=8, stream=True) as resp:
+            resp.raise_for_status()
+            dane = resp.raw.read(limit_bajtow, decode_content=True)
+        return dane.decode("utf-8", errors="replace")
+
+    @staticmethod
+    def _wysokosc_ok(h: float) -> bool:
+        # -9999 itp. = brak danych; dokładnie 0 GUGiK zwraca dla punktu poza zasięgiem NMT
+        return math.isfinite(h) and h > -500 and h != 0.0
+
+    def _wysokosci_z_listy(self, tekst: str, n: int) -> Optional[list[float]]:
+        """Odczyt odpowiedzi GetHByPointList niezależnie od separatorów (przecinki, nowe linie, spacje).
+        Format z dokumentacji: 'x y h,x y h,...' - bierzemy co trzecią liczbę."""
+        tokeny = re.findall(r"-?\d+(?:\.\d+)?", tekst)
+        if any(len(t) > 20 for t in tokeny):   # np. ciąg "010101..." zamiast współrzędnych i wysokości
+            return None
+        liczby = [float(t) for t in tokeny]
+        if len(liczby) == 3 * n:
+            wys = liczby[2::3]
+        elif len(liczby) == n:          # gdyby usługa zwróciła same wysokości
+            wys = liczby
+        else:
+            return None
+        return wys if all(self._wysokosc_ok(h) for h in wys) else None
+
+    def _wysokosc_punktu(self, x_pl: float, y_pl: float) -> float:
+        """GetHbyXY dla jednego punktu (x = northing, y = easting w PUWG 1992)."""
+        tekst = self._pobierz_krotko(
             self.GUGIK_NMT_URL,
-            params={"request": "GetHByPointList", "list": lista_str},
-            timeout=15,
-        )
-        resp.raise_for_status()
-        wysokosci = []
-        for rekord in resp.text.strip().split(","):
-            czesci = rekord.strip().split()
-            if len(czesci) >= 3:
-                h = float(czesci[2])
-                if h > -500:
-                    wysokosci.append(h)
-        if len(wysokosci) != 9:
-            raise RuntimeError(f"NMT GUGiK zwróciło niepełną siatkę ({len(wysokosci)}/9)")
-        return wysokosci
+            params={"request": "GetHbyXY", "x": f"{x_pl:.2f}", "y": f"{y_pl:.2f}"},
+            limit_bajtow=64,
+        ).strip().replace(",", ".")
+        if not re.fullmatch(r"-?\d{1,5}(?:\.\d+)?", tekst):
+            raise RuntimeError(f"NMT GUGiK: niepoprawna odpowiedź dla punktu ({tekst[:40]!r}...)")
+        h = float(tekst)
+        if not self._wysokosc_ok(h):
+            raise RuntimeError(f"NMT GUGiK: brak wysokości dla punktu ({tekst!r})")
+        return h
+
+    def _pobierz_wysokosci_gugik(self, punkty_2180) -> list[float]:
+        # GUGiK oczekuje "x y" w konwencji geodezyjnej: x = northing, y = easting
+        lista_str = ",".join(f"{n:.2f} {e:.2f}" for e, n in punkty_2180)
+        # spacje jako %20 (nie "+"), przecinki bez kodowania - tak jak w przykładzie z dokumentacji GUGiK
+        url = f"{self.GUGIK_NMT_URL}?request=GetHByPointList&list={quote(lista_str, safe=',.')}"
+        try:
+            tekst = self._pobierz_krotko(url, limit_bajtow=8192)
+            wysokosci = self._wysokosci_z_listy(tekst, len(punkty_2180))
+            if wysokosci is not None:
+                return wysokosci
+            print(f"    (NMT GUGiK: nieczytelna odpowiedź listy: {tekst[:80]!r}... -> pytam punkt po punkcie)")
+        except requests.RequestException as err:
+            print(f"    (NMT GUGiK GetHByPointList błąd: {err} -> pytam punkt po punkcie)")
+
+        # Zapas: 9 zapytań GetHbyXY równolegle
+        with ThreadPoolExecutor(max_workers=len(punkty_2180)) as pula:
+            return list(pula.map(lambda p: self._wysokosc_punktu(p[1], p[0]), punkty_2180))
 
     def _pobierz_wysokosci_fallback(self, punkty_2180) -> list[float]:
         lats, lons = [], []
@@ -64,7 +108,7 @@ class Dane_RzezbyTerenu:
         try:
             a, b, c, d, e, f, g, h, i = self._pobierz_wysokosci_gugik(punkty)
         except Exception as err:
-            print(f"    (NMT GUGiK niedostępne: {err} -> używam fallback Elevation API)")
+            print(f"    (NMT GUGiK niedostępne: {str(err)[:150]} -> używam fallback Elevation API)")
             a, b, c, d, e, f, g, h, i = self._pobierz_wysokosci_fallback(punkty)
 
         dz_dx = ((c + 2 * f + i) - (a + 2 * d + g)) / (8.0 * krok_m)
@@ -237,7 +281,7 @@ class Dane_Hydrologiczne:
         data = None
         for url in self.OVERPASS_URLS:
             try:
-                resp = requests.post(url, data={"data": query}, headers=headers, timeout=25)
+                resp = requests.post(url, data={"data": query}, headers=headers, timeout=8)
                 resp.raise_for_status()
                 data = resp.json()
                 break

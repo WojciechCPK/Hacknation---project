@@ -1,10 +1,14 @@
 from datetime import date, timedelta
-from typing import Tuple, Dict, Any
+from typing import Tuple, Dict, Any, cast
 import json
+import math
 import os
 import sqlite3
 import requests
+from pyproj import Transformer
 from shapely import wkt
+from shapely.geometry.base import BaseGeometry
+from shapely.ops import transform
 
 from databases import Dane_Z_Ankiet, AnalizaDzialki, zapisz_do_bazy
 from gis_extractors import (
@@ -39,20 +43,44 @@ class Dane_Dzialki:
         resp = requests.get(self.ULDK_URL, params=params, timeout=15)
         resp.raise_for_status()
         linie = resp.text.strip().splitlines()
-        if not linie or not linie[0].startswith("0"):
+        if len(linie) < 2 or not linie[0].startswith("0"):
             raise ValueError(f"Nie znaleziono działki o ID: {self.id_dzialki}")
         return linie[1].split(";", 1)[-1]
 
+    @staticmethod
+    def _wczytaj_geometrie(tekst_wkt: str) -> BaseGeometry | None:
+        """WKT -> geometria; None, jeśli ULDK zwróciło coś niepoprawnego (np. współrzędne 'inf')."""
+        try:
+            geom = wkt.loads(tekst_wkt)
+        except Exception:
+            return None
+        if geom.is_empty or not all(math.isfinite(v) for v in geom.bounds):
+            return None
+        return geom
+
     def pobierz_geometrie_i_powierzchnie(self) -> Tuple[str, Tuple[float, float], float]:
-        wkt_4326 = self._pobierz_wkt(srid=4326)
-        geom_4326 = wkt.loads(wkt_4326)
+        # Dla części działek ULDK zwraca w EPSG:4326 współrzędne 'inf' - wtedy przeliczamy z EPSG:2180 sami
+        geom_2180 = self._wczytaj_geometrie(self._pobierz_wkt(srid=2180))
+        geom_4326 = self._wczytaj_geometrie(self._pobierz_wkt(srid=4326))
+
+        if geom_4326 is None and geom_2180 is not None:
+            do_4326 = Transformer.from_crs("EPSG:2180", "EPSG:4326", always_xy=True)
+            geom_4326 = transform(do_4326.transform, geom_2180)
+        if geom_4326 is None:
+            # ULDK tak odpowiada m.in. dla numerów, które nie istnieją (zamiast "brak wyników")
+            raise ValueError(
+                f"Nie znaleziono działki {self.id_dzialki} – ULDK nie zwróciło jej granic. "
+                "Sprawdź numer albo wskaż działkę na mapie."
+            )
+        if geom_2180 is None:
+            do_2180 = Transformer.from_crs("EPSG:4326", "EPSG:2180", always_xy=True)
+            geom_2180 = transform(do_2180.transform, geom_4326)
+
         centroid = geom_4326.centroid
         wspolrzedne = (round(centroid.y, 6), round(centroid.x, 6))  # (lat, lon)
+        powierzchnia_ha = round(geom_2180.area / 10_000.0, 4)
 
-        wkt_2180 = self._pobierz_wkt(srid=2180)
-        powierzchnia_ha = round(wkt.loads(wkt_2180).area / 10_000.0, 4)
-
-        return wkt_4326, wspolrzedne, powierzchnia_ha
+        return geom_4326.wkt, wspolrzedne, powierzchnia_ha
 
 
 class Dane_Meteorologiczne:
@@ -99,6 +127,16 @@ class Dane_Meteorologiczne:
 
         return payload["daily"]
 
+    def _nasa_jako_daily(self, start: date, koniec: date) -> Dict[str, list]:
+        """Zapasowe dane dzienne z NASA POWER w formacie odpowiedzi Open-Meteo ('daily')."""
+        dzienne = self._pobierz_10_lat_nasa_power(start, koniec)
+        dni = sorted(dzienne)
+        return {
+            "time": dni,
+            "precipitation_sum": [dzienne[d][0] for d in dni],
+            "et0_fao_evapotranspiration": [dzienne[d][1] for d in dni],
+        }
+
     def pobierz_okno_i_prognoze(self, dni_wstecz: int = 60, dni_prognozy: int = 14) -> Dict[str, float]:
         klucz_cache = f"biezace_{round(self.lat, 2)}_{round(self.lon, 2)}_{self.data_analizy}_{dni_wstecz}_{dni_prognozy}"
         z_cache = self._wczytaj_cache(klucz_cache)
@@ -117,7 +155,14 @@ class Dane_Meteorologiczne:
                 "forecast_days": dni_prognozy,
                 "timezone": "Europe/Warsaw",
             }
-            data = self._zapytaj_open_meteo(self.FORECAST_URL, params)
+            bez_prognozy = False
+            try:
+                data = self._zapytaj_open_meteo(self.FORECAST_URL, params)
+            except RuntimeError as e:
+                # np. dzienny limit Open-Meteo (HTTP 429) -> NASA POWER: tylko dane przeszłe, bez prognozy
+                print(f"    Open-Meteo Forecast niedostępne ({e}) -> zapasowe NASA POWER (bez prognozy)")
+                data = self._nasa_jako_daily(self.data_analizy - timedelta(days=dni_wstecz), self.data_analizy)
+                bez_prognozy = True
 
             start_okna = (self.data_analizy - timedelta(days=dni_wstecz)).isoformat()
             koniec_okna = self.data_analizy.isoformat()
@@ -145,6 +190,10 @@ class Dane_Meteorologiczne:
                 "et0_30_60d": round(et0_okno, 2),
                 "prognoza_opadow_7_14d": round(prognoza, 2),
             }
+            if bez_prognozy:
+                wynik["zrodlo_zapasowe"] = 1.0
+                wynik["prognoza_niedostepna"] = 1.0
+                return wynik  # bez cache - przy następnym zapytaniu spróbujemy znowu Open-Meteo
             self._zapisz_cache(klucz_cache, wynik)
             return wynik
 
@@ -158,7 +207,13 @@ class Dane_Meteorologiczne:
             "daily": "precipitation_sum,et0_fao_evapotranspiration",
             "timezone": "Europe/Warsaw",
         }
-        data = self._zapytaj_open_meteo(self.ARCHIVE_URL, params)
+        zapasowe = False
+        try:
+            data = self._zapytaj_open_meteo(self.ARCHIVE_URL, params)
+        except RuntimeError as e:
+            print(f"    Open-Meteo Archive niedostępne ({e}) -> zapasowe NASA POWER")
+            data = self._nasa_jako_daily(start, koniec)
+            zapasowe = True
         granica = self.data_analizy.isoformat()
 
         opady_okno = sum((v or 0.0) for d, v in zip(data["time"], data["precipitation_sum"]) if d < granica)
@@ -170,6 +225,8 @@ class Dane_Meteorologiczne:
             "et0_30_60d": round(et0_okno, 2),
             "prognoza_opadow_7_14d": round(prognoza, 2),
         }
+        if zapasowe:
+            wynik["zrodlo_zapasowe"] = 1.0
         self._zapisz_cache(klucz_cache, wynik)
         return wynik
 
@@ -301,8 +358,8 @@ def przetworz_ankiete(ankieta: Dane_Z_Ankiet, data_analizy: date = date.today())
         uprawa=ankieta.plon,
         geometria=geom_wkt,
         powierzchnia_ha=powierzchnia_ha,
-        nachylenie_sr=rzezba["nachylenie_sr"],
-        ekspozycja=rzezba["ekspozycja"],
+        nachylenie_sr=cast(float, rzezba["nachylenie_sr"]),
+        ekspozycja=str(rzezba["ekspozycja"]),
         opady_30_60d=biezace["opady_30_60d"],
         et0_30_60d=biezace["et0_30_60d"],
         prognoza_opadow_7_14d=biezace["prognoza_opadow_7_14d"],
@@ -310,8 +367,8 @@ def przetworz_ankiete(ankieta: Dane_Z_Ankiet, data_analizy: date = date.today())
         et0_sr_10l=wieloletnie["et0_sr_10l"],
         ndvi=satelita["ndvi"],
         ndwi_ndmi=satelita["ndwi_ndmi"],
-        kategoria_gleby=gleba["kategoria_gleby"],
-        prochnica_proc=gleba["prochnica_proc"],
+        kategoria_gleby=str(gleba["kategoria_gleby"]),
+        prochnica_proc=cast(float, gleba["prochnica_proc"]),
         odl_od_wody_m=odl_wody,
     )
 

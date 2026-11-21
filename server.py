@@ -1,13 +1,14 @@
 # Uruchomienie:  uv run uvicorn server:app --reload   ->  http://localhost:8000
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeout
 from datetime import date, timedelta
 from pathlib import Path
 
 import requests
 from fastapi import FastAPI, HTTPException, Request as HttpRequest
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from shapely import wkt
 from shapely.geometry import mapping
 
@@ -20,6 +21,7 @@ from limiters import SlidingWindowLogLimiter
 from model import RateLimiterConfig, Request
 
 app = FastAPI(title="Asystent wody na działce")
+LIMIT_CZASU_S = 27.0  # wymóg: rekomendacja w czasie do 30 s
 limiter = SlidingWindowLogLimiter(RateLimiterConfig(limit=5, okno_s=10.0))
 FOLDER = Path(__file__).parent
 
@@ -118,6 +120,32 @@ def strona_adv():
     return FileResponse(FOLDER / "indexadv.html", headers=BEZ_CACHE)
 
 
+@app.get("/wykresy.html")
+def strona_raportu():
+    return FileResponse(FOLDER / "wykresy.html", headers=BEZ_CACHE)
+
+
+@app.get("/api/uldk/punkt", response_class=PlainTextResponse)
+def uldk_punkt(lat: float, lon: float):
+    """Pośrednik do ULDK dla strony z mapą: przeglądarka pyta nasz serwer, a serwer GUGiK.
+    Zapytania prosto z przeglądarki do ULDK bywają blokowane (CORS, sieć, rozszerzenia)."""
+    if not (48.5 <= lat <= 55.5 and 13.5 <= lon <= 24.5):
+        raise HTTPException(400, "Punkt leży poza Polską")
+    params = {
+        "request": "GetParcelByXY",
+        "xy": f"{lon},{lat},4326",
+        "result": "id,voivodeship,county,commune,region,parcel",
+    }
+    for _ in range(2):  # jedna ponowna próba przy chwilowym błędzie
+        try:
+            r = requests.get(Dane_Dzialki.ULDK_URL, params=params, timeout=10)
+            r.raise_for_status()
+            return PlainTextResponse(r.text)
+        except requests.RequestException:
+            continue
+    raise ZrodloNiedostepne("Usługa ULDK (GUGiK) nie odpowiada, spróbuj ponownie za chwilę")
+
+
 @app.get("/api/analiza")
 def analiza(uprawa: str, teryt: str | None = None, lat: float | None = None, lon: float | None = None, data: date | None = None, nawadnianie: bool = False):
     # zwykłe `def`: biblioteki używają `requests` (blokujące), FastAPI uruchomi to w osobnym wątku
@@ -147,14 +175,27 @@ def analiza(uprawa: str, teryt: str | None = None, lat: float | None = None, lon
         teryt = teryt_z_punktu(lat, lon)
     try:
         geom_wkt, wspolrzedne, powierzchnia_ha = Dane_Dzialki(teryt).pobierz_geometrie_i_powierzchnie()
-    except ValueError:
-        raise DzialkaNieZnaleziona(f"Nie znaleziono działki o numerze {teryt}")
+    except ValueError as err:
+        raise DzialkaNieZnaleziona(str(err) or f"Nie znaleziono działki o numerze {teryt}")
     except requests.RequestException:
         raise ZrodloNiedostepne("Usługa ULDK (GUGiK) nie odpowiada, spróbuj ponownie")
+    except Exception:
+        raise ZrodloNiedostepne("Nie udało się przetworzyć danych działki z ULDK, spróbuj ponownie")
 
     # --- 3. Pozostałe dane równolegle ---
     meteo = Dane_Meteorologiczne(wspolrzedne, data_analizy=data)
-    with ThreadPoolExecutor(max_workers=6) as pula:
+    termin = start + LIMIT_CZASU_S  # po tym czasie nie czekamy na wolne źródła
+
+    def wynik_w_czasie(f: Future, nazwa: str):
+        """Wynik źródła albo None, gdy nie zdążyło przed terminem."""
+        try:
+            return f.result(timeout=max(0.1, termin - time.monotonic()))
+        except FuturesTimeout:
+            ograniczenia.append(f"Brak danych: {nazwa} – źródło nie odpowiedziało w wymaganym czasie.")
+            return None
+
+    pula = ThreadPoolExecutor(max_workers=6)
+    try:
         f_biezace = pula.submit(meteo.pobierz_okno_i_prognoze, 60, 14)
         f_10lat = pula.submit(meteo.pobierz_srednia_10_lat, 60)
         f_teren = pula.submit(bezpiecznie, "ukształtowanie terenu (NMT)",
@@ -167,11 +208,27 @@ def analiza(uprawa: str, teryt: str | None = None, lat: float | None = None, lon
                              Dane_Hydrologiczne(wspolrzedne).pobierz_odleglosc_od_wody, ograniczenia)
 
         try:  # meteo jest niezbędne - bez niego nie ma oceny
-            biezace = f_biezace.result()
+            biezace = f_biezace.result(timeout=max(0.1, termin - time.monotonic()))
         except Exception:
-            raise ZrodloNiedostepne("Brak danych meteorologicznych (Open-Meteo) – nie można ocenić działki")
-        wieloletnie = bezpiecznie("średnia wieloletnia opadów", f_10lat.result, ograniczenia)
-        teren, sat, gleba, odl_wody = f_teren.result(), f_sat.result(), f_gleba.result(), f_woda.result()
+            raise ZrodloNiedostepne("Brak danych meteorologicznych (Open-Meteo / NASA POWER) – nie można ocenić działki")
+        try:
+            wieloletnie = wynik_w_czasie(f_10lat, "średnia wieloletnia opadów")
+        except Exception:
+            ograniczenia.append("Brak danych: średnia wieloletnia opadów (źródło nie odpowiedziało).")
+            wieloletnie = None
+        teren = wynik_w_czasie(f_teren, "ukształtowanie terenu (NMT)")
+        sat = wynik_w_czasie(f_sat, "zobrazowania satelitarne (Sentinel-2)")
+        gleba = wynik_w_czasie(f_gleba, "dane glebowe (SoilGrids)")
+        odl_wody = wynik_w_czasie(f_woda, "odległość od cieków (OSM)")
+    finally:
+        pula.shutdown(wait=False, cancel_futures=True)  # nie czekamy na zawieszone zapytania
+
+    if biezace.get("zrodlo_zapasowe"):
+        ograniczenia.append("Open-Meteo niedostępne (np. dzienny limit zapytań) – dane meteo z zapasowego "
+                            "źródła NASA POWER (ET₀ szacowane z temperatury i promieniowania).")
+    if biezace.get("prognoza_niedostepna"):
+        ograniczenia.append("Prognoza opadów niedostępna – rekomendacja nawadniania nie uwzględnia "
+                            "opadów w najbliższych 14 dniach.")
 
     sat = sat or {"ndvi": None, "ndwi_ndmi": None}
     kategoria = gleba["kategoria_gleby"] if gleba else None
