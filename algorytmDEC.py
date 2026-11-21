@@ -2,10 +2,7 @@ from dataclasses import dataclass, field
 from typing import Optional, List, Dict, Any
 from datetime import date
 
-try:
-    from databases import AnalizaDzialki
-except ImportError:
-    AnalizaDzialki = Any
+from databases import AnalizaDzialki
 
 
 @dataclass
@@ -413,7 +410,7 @@ class WaterDecisionEngine:
             d_analizy = date.fromisoformat(d_analizy)
 
         return ParcelInputData(
-            parcel_id=analiza.teryt,
+            parcel_id=analiza.teryt or "",
             analysis_date=d_analizy,
             crop_type=(analiza.uprawa or "Pszenica zwyczajna ozima").strip(),
             area_ha=analiza.powierzchnia_ha or 1.0,
@@ -463,4 +460,207 @@ class WaterDecisionEngine:
         self._step3_generate_irrigation_advice(data, report, risk_score, crop_profile)
 
         # KROK 4: Transparentne raportowanie ograniczeń i braków danych.
-        self
+        self._audit_data_limitations(data, report)
+
+        return report
+
+    # --------------------------------------------------------------------------
+    # ETAP 1: ocena stanu wilgotności i podatności (dane bieżące vs 10 lat)
+    # --------------------------------------------------------------------------
+    def _step1_assess_moisture_status(
+        self, data: ParcelInputData, report: DecisionReport, crop_profile: Dict[str, Any]
+    ) -> int:
+        risk_score = 0
+
+        # Bez danych meteorologicznych nie oceniamy ryzyka (brak pozornej precyzji)
+        if data.precip_60d_mm is None or data.et0_60d_mm is None:
+            report.status_justifications.append(
+                "Brak danych meteorologicznych – nie można wiarygodnie ocenić ryzyka suszy."
+            )
+            return risk_score
+
+        # 1A. Klimatyczny bilans wodny (opad - ETc) z ostatnich 60 dni
+        report.data_sources_used.append("Dane meteorologiczne bieżące (Open-Meteo)")
+        crop_et = data.et0_60d_mm * crop_profile["kc"]
+        kbw_current = round(data.precip_60d_mm - crop_et, 1)
+        report.water_balance_60d_mm = kbw_current
+
+        if data.precip_10yr_avg_mm is not None and data.et0_10yr_avg_mm is not None:
+            report.data_sources_used.append("Dane klimatyczne wieloletnie 10 lat (Open-Meteo / NASA POWER)")
+            kbw_10yr = data.precip_10yr_avg_mm - (data.et0_10yr_avg_mm * crop_profile["kc"])
+            diff_vs_10yr = round(kbw_current - kbw_10yr, 1)
+            report.historical_balance_diff_mm = diff_vs_10yr
+            if diff_vs_10yr < -50:
+                risk_score += 20
+                report.status_justifications.append(
+                    f"Bieżący bilans wodny ({kbw_current} mm) jest o {abs(diff_vs_10yr)} mm gorszy "
+                    "od średniej z ostatnich 10 lat dla tego okresu."
+                )
+
+        if kbw_current < -100:
+            risk_score += 35
+            report.status_justifications.append(
+                f"Głęboki deficyt wodny w ostatnich 60 dniach ({kbw_current} mm) przy zapotrzebowaniu "
+                f"uprawy ({crop_profile['nazwa'].lower()})."
+            )
+        elif kbw_current < -45:
+            risk_score += 20
+            report.status_justifications.append(
+                f"Umiarkowany niedobór opadów względem parowania w ostatnich 60 dniach ({kbw_current} mm)."
+            )
+        else:
+            report.status_justifications.append(
+                f"Bilans wodny z ostatnich 60 dni ({kbw_current} mm) nie wskazuje na skrajny deficyt opadów."
+            )
+
+        # 1B. Satelita (Sentinel-2): uwodnienie i kondycja roślin
+        if data.ndvi_current is not None or data.ndwi_ndmi_current is not None:
+            report.data_sources_used.append("Dane satelitarne (Sentinel-2 Earth Search)")
+        if data.ndwi_ndmi_current is not None and data.ndwi_ndmi_current < -0.05:
+            risk_score += 20
+            report.status_justifications.append(
+                f"Wskaźnik uwodnienia (NDWI/NDMI: {data.ndwi_ndmi_current:.2f}) wskazuje na niski zapas wilgoci."
+            )
+        if (
+            data.ndvi_current is not None
+            and data.ndvi_current < 0.45
+            and data.analysis_date.month in crop_profile["critical_months"]
+        ):
+            risk_score += 15
+            report.status_justifications.append(
+                f"Obniżony wskaźnik wegetacji (NDVI: {data.ndvi_current:.2f}) w okresie krytycznym dla uprawy."
+            )
+
+        # 1C. Gleba (SoilGrids): podatność na suszę
+        if data.estimated_awc_mm is not None:
+            report.data_sources_used.append("Dane glebowe (ISRIC SoilGrids)")
+            if data.estimated_awc_mm < 125:
+                risk_score += 20
+                report.historical_vulnerability = (
+                    f"WYSOKA (gleba {data.soil_category}, próchnica {data.humus_percent}%)"
+                )
+                report.status_justifications.append(
+                    f"Gleba kategorii '{data.soil_category}' (szacowana pojemność wodna "
+                    f"{data.estimated_awc_mm} mm) szybko traci wilgoć."
+                )
+            elif data.estimated_awc_mm < 175:
+                risk_score += 10
+                report.historical_vulnerability = f"UMIARKOWANA (gleba {data.soil_category})"
+            else:
+                report.historical_vulnerability = f"NISKA (gleba {data.soil_category} o wysokiej retencji)"
+
+        # Ekspozycja południowa i okres krytyczny wrażliwej uprawy zwiększają ryzyko
+        if data.aspect_dir in {"S", "SW", "SE"} and risk_score >= 25:
+            risk_score += 5
+        if data.analysis_date.month in crop_profile["critical_months"] and risk_score >= 30:
+            risk_score += 10
+            report.status_justifications.append(
+                f"Analiza przypada na okres krytycznego zapotrzebowania na wodę "
+                f"(wrażliwość na suszę: {crop_profile['drought_sensitivity']})."
+            )
+
+        if risk_score >= 70:
+            report.drought_risk_level = "KRYTYCZNE"
+        elif risk_score >= 45:
+            report.drought_risk_level = "WYSOKIE"
+        elif risk_score >= 20:
+            report.drought_risk_level = "UMIARKOWANE"
+        else:
+            report.drought_risk_level = "NISKIE"
+        return risk_score
+
+    # --------------------------------------------------------------------------
+    # ETAP 2: rekomendacje retencyjne i agrotechniczne (na podstawie etapu 1)
+    # --------------------------------------------------------------------------
+    def _step2_generate_retention_and_agrotech(
+        self, data: ParcelInputData, report: DecisionReport, risk_score: int, crop_profile: Dict[str, Any]
+    ) -> None:
+        if data.distance_to_water_m is not None:
+            report.data_sources_used.append("Dane hydrologiczne (OpenStreetMap – cieki, rowy, zbiorniki)")
+            if data.distance_to_water_m <= 150 and risk_score >= 45:
+                report.retention_recommendations.append(
+                    f"Działka leży blisko cieku lub rowu ({data.distance_to_water_m} m). Zaleca się spowolnienie "
+                    "odpływu (np. zastawki piętrzące na rowach), aby podnieść poziom wód gruntowych."
+                )
+
+        if data.slope_deg is not None:
+            report.data_sources_used.append("Numeryczny Model Terenu (GUGiK NMT)")
+            if data.slope_deg > 3.0:
+                report.retention_recommendations.append(
+                    f"Nachylenie terenu ({data.slope_deg:.1f}°) sprzyja spływowi powierzchniowemu. Zaleca się "
+                    "uprawę poprzeczną do stoku oraz pasy buforowe lub mikroretencję."
+                )
+
+        if not report.retention_recommendations:
+            report.retention_recommendations.append(
+                "Utrzymanie drożności i okresowe piętrzenie wód opadowych w lokalnych obniżeniach terenu."
+            )
+
+        # Zalecenie specyficzne dla grupy upraw
+        report.agrotech_recommendations.append(crop_profile["agrotech_advice"])
+
+        if risk_score >= 45 or (data.estimated_awc_mm is not None and data.estimated_awc_mm < 130):
+            report.agrotech_recommendations.append(
+                "Zastąpienie głębokiej orki uprawą bezorkową lub pasową (strip-till) oraz mulczowanie gleby "
+                "resztkami pożniwnymi w celu ograniczenia parowania."
+            )
+        else:
+            report.agrotech_recommendations.append(
+                "Utrzymanie okrywy roślinnej (międzyplony ozime) po zbiorze plonu głównego dla ochrony wilgoci glebowej."
+            )
+
+    # --------------------------------------------------------------------------
+    # ETAP 3: nawadnianie (opcjonalne)
+    # --------------------------------------------------------------------------
+    def _step3_generate_irrigation_advice(
+        self, data: ParcelInputData, report: DecisionReport, risk_score: int, crop_profile: Dict[str, Any]
+    ) -> None:
+        tip = crop_profile["irrigation_tip"]
+        if not data.has_irrigation_infra:
+            report.irrigation_recommendation = (
+                "Brak zadeklarowanej infrastruktury nawadniającej. Przy obecnym ryzyku suszy "
+                f"({report.drought_risk_level}) kluczowe jest ograniczenie parowania zabiegami agrotechnicznymi. {tip}"
+            )
+            return
+
+        if risk_score >= 55 and data.forecast_precip_14d_mm < 15.0:
+            dose_mm = crop_profile["base_dose_mm"]
+            if data.estimated_awc_mm is not None and data.estimated_awc_mm < 125:
+                dose_mm = max(15, dose_mm - 5)  # gleba lekka: mniejsze, częstsze dawki
+            total_m3 = round(dose_mm * 10 * data.area_ha)
+            report.irrigation_recommendation = (
+                f"ZALECANE NAWADNIANIE: wysokie ryzyko suszy i niskie opady w ciągu 14 dni "
+                f"({data.forecast_precip_14d_mm} mm). Dawka: ok. {dose_mm} mm (ok. {total_m3} m³ wody dla "
+                f"działki {data.area_ha} ha), najlepiej wieczorem lub nocą. {tip}"
+            )
+        elif risk_score >= 40 and data.forecast_precip_14d_mm >= 20.0:
+            report.irrigation_recommendation = (
+                f"WSTRZYMAĆ NAWADNIANIE: w ciągu 14 dni spodziewane jest {data.forecast_precip_14d_mm} mm opadów, "
+                "co powinno uzupełnić niedobór wilgoci."
+            )
+        else:
+            report.irrigation_recommendation = (
+                "NAWADNIANIE NIE JEST WYMAGANE: obecne warunki wodne nie uzasadniają kosztów nawadniania."
+            )
+
+    # --------------------------------------------------------------------------
+    # Ograniczenia i braki danych (wymóg 3.3.5)
+    # --------------------------------------------------------------------------
+    def _audit_data_limitations(self, data: ParcelInputData, report: DecisionReport) -> None:
+        if data.ndvi_current is None or data.ndwi_ndmi_current is None:
+            report.limitations_and_uncertainty.append(
+                "Brak bezchmurnych zobrazowań Sentinel-2 dla wybranej daty – ocena oparta głównie "
+                "na danych meteorologicznych i glebowych."
+            )
+        if data.estimated_awc_mm is None:
+            report.limitations_and_uncertainty.append(
+                "Brak kompletnych danych glebowych (SoilGrids) – pojemność wodna gleby nie została uwzględniona."
+            )
+        if data.distance_to_water_m is None:
+            report.limitations_and_uncertainty.append(
+                "Brak danych o ciekach i rowach melioracyjnych w otoczeniu działki."
+            )
+        report.limitations_and_uncertainty.append(
+            "Dane klimatyczne i glebowe pochodzą z modeli o uśrednionej rozdzielczości i mogą nie oddawać "
+            "lokalnych zjawisk (np. opadów burzowych lub lokalnego drenażu)."
+        )

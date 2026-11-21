@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from shapely import wkt
 from shapely.geometry import mapping
 
-from algorytmDEC import WaterDecisionEngine
+from algorytmDEC import SPECIES_TO_GROUP, WaterDecisionEngine
 from data_extractor import Dane_Dzialki, Dane_Meteorologiczne
 from databases import AnalizaDzialki, zapisz_do_bazy
 from gis_extractors import (Dane_Glebowe, Dane_Hydrologiczne,
@@ -91,16 +91,9 @@ def teryt_z_punktu(lat: float, lon: float) -> str:
 
 
 def dopasuj_profil(uprawa: str) -> tuple[str, bool]:
-    """Nazwa z formularza (np. 'Burak pastewny') -> klucz CROP_PROFILES. Zwraca (klucz, czy_dopasowano)."""
-    u = uprawa.lower().strip()
-    if u in WaterDecisionEngine.CROP_PROFILES:
-        return u, True
-    for fragment, klucz in [("kukurydz", "kukurydza"), ("ziemniak", "ziemniak"),
-                            ("pszenica ozima", "pszenica ozima"), ("pszenica jara", "pszenica jara"),
-                            ("rzepak", "rzepak ozimy"), ("burak", "burak cukrowy")]:
-        if fragment in u:
-            return klucz, True
-    return "default", False
+    """Nazwa gatunku z COBORU -> (nazwa grupy upraw z algorytmDEC, czy gatunek jest w bazie)."""
+    profil = WaterDecisionEngine.get_crop_profile(uprawa)  # nieznany gatunek -> profil domyślny silnika
+    return profil["nazwa"], uprawa.lower().strip() in SPECIES_TO_GROUP
 
 
 def bezpiecznie(nazwa: str, funkcja, ograniczenia: list[str]):
@@ -189,7 +182,7 @@ def analiza(uprawa: str, teryt: str | None = None, lat: float | None = None, lon
     ograniczenia: list[str] = []
     profil, dopasowano = dopasuj_profil(uprawa)
     if not dopasowano:
-        ograniczenia.append(f"Brak profilu wodnego dla uprawy „{uprawa}” – użyto profilu ogólnego.")
+        ograniczenia.append(f"Brak gatunku „{uprawa}” w bazie upraw – użyto profilu domyślnego ({profil}).")
 
     # --- 2. Działka (ULDK) ---
     if not teryt:
@@ -232,7 +225,7 @@ def analiza(uprawa: str, teryt: str | None = None, lat: float | None = None, lon
 
     # --- 4. Zapis w systemie (pkt 3.3.6) w formacie z data_extractor.py ---
     analiza_dz = AnalizaDzialki(
-        teryt=teryt, wspolrzedne=wspolrzedne, data_analizy=data, uprawa=profil,
+        teryt=teryt, wspolrzedne=wspolrzedne, data_analizy=data, uprawa=uprawa.strip(),
         geometria=geom_wkt, powierzchnia_ha=powierzchnia_ha,
         nachylenie_sr=teren["nachylenie_sr"] if teren else 0.0,
         ekspozycja=teren["ekspozycja"] if teren else "",
