@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from shapely import wkt
 from shapely.geometry import mapping
 
-from algorytmDEC import ParcelInputData, WaterDecisionEngine
+from algorytmDEC import WaterDecisionEngine
 from data_extractor import Dane_Dzialki, Dane_Meteorologiczne
 from databases import AnalizaDzialki, zapisz_do_bazy
 from gis_extractors import (Dane_Glebowe, Dane_Hydrologiczne,
@@ -23,9 +23,6 @@ app = FastAPI(title="Asystent wody na działce")
 limiter = SlidingWindowLogLimiter(RateLimiterConfig(limit=5, okno_s=10.0))
 FOLDER = Path(__file__).parent
 
-# Przybliżona pojemność wodna użyteczna (AWC, mm w strefie korzeniowej) dla kategorii gleby.
-# Wartości orientacyjne - zapisane jako ograniczenie w raporcie.
-AWC_DLA_KATEGORII = {"bardzo lekka": 70.0, "lekka": 105.0, "średnia": 170.0, "ciężka": 160.0}
 
 
 # ---------- Błędy z czytelnym komunikatem po polsku ----------
@@ -93,10 +90,11 @@ def teryt_z_punktu(lat: float, lon: float) -> str:
 def dopasuj_profil(uprawa: str) -> tuple[str, bool]:
     """Nazwa z formularza (np. 'Burak pastewny') -> klucz CROP_PROFILES. Zwraca (klucz, czy_dopasowano)."""
     u = uprawa.lower().strip()
-    if u.replace(" ", "_") in WaterDecisionEngine.CROP_PROFILES:
-        return u.replace(" ", "_"), True
+    if u in WaterDecisionEngine.CROP_PROFILES:
+        return u, True
     for fragment, klucz in [("kukurydz", "kukurydza"), ("ziemniak", "ziemniak"),
-                            ("pszenica ozima", "pszenica_ozima"), ("burak", "burak_cukrowy")]:
+                            ("pszenica ozima", "pszenica ozima"), ("pszenica jara", "pszenica jara"),
+                            ("rzepak", "rzepak ozimy"), ("burak", "burak cukrowy")]:
         if fragment in u:
             return klucz, True
     return "default", False
@@ -159,8 +157,8 @@ def analiza(uprawa: str, teryt: str | None = None, lat: float | None = None, lon
     # --- 3. Pozostałe dane równolegle ---
     meteo = Dane_Meteorologiczne(wspolrzedne, data_analizy=data)
     with ThreadPoolExecutor(max_workers=6) as pula:
-        f_biezace = pula.submit(meteo.pobierz_okno_i_prognoze, 30, 7)
-        f_10lat = pula.submit(meteo.pobierz_srednia_10_lat, 30)
+        f_biezace = pula.submit(meteo.pobierz_okno_i_prognoze, 60, 14)
+        f_10lat = pula.submit(meteo.pobierz_srednia_10_lat, 60)
         f_teren = pula.submit(bezpiecznie, "ukształtowanie terenu (NMT)",
                               Dane_RzezbyTerenu(wspolrzedne).pobierz_nachylenie_i_ekspozycje, ograniczenia)
         f_sat = pula.submit(bezpiecznie, "zobrazowania satelitarne (Sentinel-2)",
@@ -179,53 +177,45 @@ def analiza(uprawa: str, teryt: str | None = None, lat: float | None = None, lon
 
     sat = sat or {"ndvi": None, "ndwi_ndmi": None}
     kategoria = gleba["kategoria_gleby"] if gleba else None
-    awc = AWC_DLA_KATEGORII.get(kategoria) if kategoria else None
-    if awc is not None:
-        ograniczenia.append(f"Pojemność wodna gleby oszacowana z kategorii „{kategoria}” "
-                            f"(ok. {awc:.0f} mm) – wartość orientacyjna.")
     if (dzis - data).days > 5:
         ograniczenia.append("Dla daty historycznej w miejsce prognozy użyto rzeczywistych opadów "
-                            "z 7 dni po dacie analizy.")
-    ograniczenia.append("Brak średniej wieloletniej NDVI – nie oceniono anomalii wegetacji.")
+                            "z 14 dni po dacie analizy.")
 
-    # --- 4. Dane wejściowe silnika ---
-    wejscie = ParcelInputData(
-        parcel_id=teryt,
-        analysis_date=data,
-        crop_type=profil,
-        ndvi_current=sat["ndvi"],
-        ndwi_current=sat["ndwi_ndmi"],
-        ndvi_10yr_mean=None,
-        precip_30d_mm=biezace["opady_30_60d"],
-        et0_30d_mm=biezace["et0_30_60d"],
-        precip_10yr_avg_mm=wieloletnie["opady_sr_10l"] if wieloletnie else None,
-        forecast_precip_7d_mm=biezace["prognoza_opadow_7_14d"],
-        soil_awc_mm=awc,
-        slope_deg=teren["nachylenie_sr"] if teren else None,
-        distance_to_ditch_m=odl_wody,
-        has_irrigation_infra=nawadnianie,
+    # --- 4. Zapis w systemie (pkt 3.3.6) w formacie z data_extractor.py ---
+    analiza_dz = AnalizaDzialki(
+        teryt=teryt, wspolrzedne=wspolrzedne, data_analizy=data, uprawa=profil,
+        geometria=geom_wkt, powierzchnia_ha=powierzchnia_ha,
+        nachylenie_sr=teren["nachylenie_sr"] if teren else 0.0,
+        ekspozycja=teren["ekspozycja"] if teren else "",
+        opady_30_60d=biezace["opady_30_60d"], et0_30_60d=biezace["et0_30_60d"],
+        opady_sr_10l=wieloletnie["opady_sr_10l"] if wieloletnie else 0.0,
+        et0_sr_10l=wieloletnie["et0_sr_10l"] if wieloletnie else 0.0,
+        prognoza_opadow_7_14d=biezace["prognoza_opadow_7_14d"],
+        ndvi=sat["ndvi"], ndwi_ndmi=sat["ndwi_ndmi"],
+        kategoria_gleby=kategoria or "", prochnica_proc=gleba["prochnica_proc"] if gleba else 0.0,
+        odl_od_wody_m=odl_wody or 0.0,
     )
-
-    # --- 5. Silnik decyzyjny ---
-    raport = WaterDecisionEngine().evaluate_parcel(wejscie)
-
-    # zapis w systemie (pkt 3.3.6) - błąd zapisu nie psuje analizy
-    try:
-        zapisz_do_bazy(AnalizaDzialki(
-            teryt=teryt, wspolrzedne=wspolrzedne, data_analizy=data, uprawa=uprawa,
-            geometria=geom_wkt, powierzchnia_ha=powierzchnia_ha,
-            nachylenie_sr=teren["nachylenie_sr"] if teren else 0.0,
-            ekspozycja=teren["ekspozycja"] if teren else "",
-            opady_30_60d=biezace["opady_30_60d"], et0_30_60d=biezace["et0_30_60d"],
-            opady_sr_10l=wieloletnie["opady_sr_10l"] if wieloletnie else 0.0,
-            et0_sr_10l=wieloletnie["et0_sr_10l"] if wieloletnie else 0.0,
-            prognoza_opadow_7_14d=biezace["prognoza_opadow_7_14d"],
-            ndvi=sat["ndvi"], ndwi_ndmi=sat["ndwi_ndmi"],
-            kategoria_gleby=kategoria or "", prochnica_proc=gleba["prochnica_proc"] if gleba else 0.0,
-            odl_od_wody_m=odl_wody or 0.0,
-        ))
+    try:  # błąd zapisu nie psuje analizy
+        zapisz_do_bazy(analiza_dz)
     except Exception:
         pass
+
+    # --- 5. Silnik decyzyjny (adapter z algorytmDEC.py) ---
+    wejscie = WaterDecisionEngine.from_analiza_dzialki(analiza_dz, has_irrigation_infra=nawadnianie)
+    # AnalizaDzialki zapisuje braki jako 0.0 - dla silnika brak musi być None, nie zerem
+    if not wieloletnie:
+        wejscie.precip_10yr_avg_mm = wejscie.et0_10yr_avg_mm = None
+    if not teren:
+        wejscie.slope_deg, wejscie.aspect_dir = None, None
+    if not gleba:
+        wejscie.humus_percent = None
+    if odl_wody is None:
+        wejscie.distance_to_water_m = None
+    if wejscie.estimated_awc_mm is not None:
+        ograniczenia.append(f"Pojemność wodna gleby oszacowana z kategorii „{kategoria}” "
+                            f"(ok. {wejscie.estimated_awc_mm:.0f} mm) – wartość orientacyjna.")
+
+    raport = WaterDecisionEngine().evaluate_parcel(wejscie)
 
     # --- 6. Odpowiedź ---
     return JSONResponse(
@@ -242,7 +232,8 @@ def analiza(uprawa: str, teryt: str | None = None, lat: float | None = None, lon
             "data_analizy": data.isoformat(),
             "ocena": {
                 "ryzyko_suszy": raport.drought_risk_level,
-                "bilans_wodny_30d_mm": raport.water_balance_30d_mm,
+                "bilans_wodny_60d_mm": raport.water_balance_60d_mm,
+                "roznica_wzgledem_10lat_mm": raport.historical_balance_diff_mm,
                 "podatnosc_historyczna": raport.historical_vulnerability,
                 "uzasadnienie": raport.status_justifications,
             },
@@ -252,17 +243,19 @@ def analiza(uprawa: str, teryt: str | None = None, lat: float | None = None, lon
                 "nawadnianie": raport.irrigation_recommendation,
             },
             "dane_wejsciowe": {
-                "opad_30d_mm": biezace["opady_30_60d"],
-                "et0_30d_mm": biezace["et0_30_60d"],
-                "opad_30d_srednia_10lat_mm": wejscie.precip_10yr_avg_mm,
-                "opad_7d_po_dacie_mm": biezace["prognoza_opadow_7_14d"],
+                "opad_60d_mm": biezace["opady_30_60d"],
+                "et0_60d_mm": biezace["et0_30_60d"],
+                "opad_60d_srednia_10lat_mm": wejscie.precip_10yr_avg_mm,
+                "et0_60d_srednia_10lat_mm": wejscie.et0_10yr_avg_mm,
+                "opad_14d_po_dacie_mm": biezace["prognoza_opadow_7_14d"],
                 "ndvi": sat["ndvi"],
                 "ndmi": sat["ndwi_ndmi"],
                 "kategoria_gleby": kategoria,
-                "prochnica_proc": gleba["prochnica_proc"] if gleba else None,
+                "prochnica_proc": wejscie.humus_percent,
+                "pojemnosc_wodna_gleby_mm": wejscie.estimated_awc_mm,
                 "nachylenie_deg": wejscie.slope_deg,
-                "ekspozycja": teren["ekspozycja"] if teren else None,
-                "odleglosc_od_wody_m": odl_wody,
+                "ekspozycja": wejscie.aspect_dir,
+                "odleglosc_od_wody_m": wejscie.distance_to_water_m,
             },
             "zrodla": raport.data_sources_used,
             "ograniczenia": raport.limitations_and_uncertainty + ograniczenia,
