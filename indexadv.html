@@ -309,13 +309,12 @@
             <label for="provider-select">Mapa: </label>
             <select id="provider-select">
                 <option value="esri_street" selected>Esri Ulice</option>
-                <option value="carto">CARTO (OpenStreetMap)</option>
                 <option value="esri_sat">Esri Satelita</option>
                 <option value="osm">OpenStreetMap</option>
             </select>
         </div>
 
-        <div class="attribution" id="attribution">© OpenStreetMap © CARTO</div>
+        <div class="attribution" id="attribution">© Esri</div>
     </div>
 
     <div class="panel">
@@ -377,7 +376,6 @@
 
     <div class="panel">
         <div class="actions">
-            <button id="download-py-btn" type="button" class="success" disabled>Pobierz zapisane_adresy.py</button>
             <button id="clear-btn" type="button" class="danger" disabled>Wyczyść listę</button>
         </div>
         <ul id="saved-list"></ul>
@@ -609,13 +607,6 @@
             }
 
             const PROVIDERS = {
-                carto: {
-                    attribution: "© OpenStreetMap © CARTO",
-                    url: (z, x, y) => {
-                        const sub = ["a", "b", "c", "d"][(x + y) % 4];
-                        return `https://${sub}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png`;
-                    }
-                },
                 esri_street: {
                     attribution: "© Esri",
                     url: (z, x, y) =>
@@ -632,7 +623,7 @@
                 }
             };
 
-            const FALLBACK_ORDER = ["esri_street", "osm", "carto"]; // CARTO wymaga teraz klucza API
+            const FALLBACK_ORDER = ["esri_street", "osm"];
 
             // Stan mapy (start: Polska / Warszawa)
             let centerLat = 52.2297;
@@ -672,9 +663,18 @@
             const statusEl = document.getElementById("status");
             const addBtn = document.getElementById("add-btn");
             const copyBtn = document.getElementById("copy-btn");
-            const downloadPyBtn = document.getElementById("download-py-btn");
             const clearBtn = document.getElementById("clear-btn");
             const savedListEl = document.getElementById("saved-list");
+
+            // kalendarz nie pozwoli wybrać daty z przyszłości ani starszej niż 10 lat (czas lokalny)
+            (() => {
+                const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+                const dzis = new Date();
+                const min = new Date(dzis);
+                min.setFullYear(dzis.getFullYear() - 10);
+                dataInput.max = iso(dzis);
+                dataInput.min = iso(min);
+            })();
 
             dataInput.addEventListener("input", () => {
                 errorMsg.textContent = "";
@@ -1221,6 +1221,16 @@
                     dataInput.focus();
                     return null;
                 }
+                if (raw > dataInput.max) {
+                    errorMsg.textContent = "Data nie może być z przyszłości.";
+                    dataInput.focus();
+                    return null;
+                }
+                if (raw < dataInput.min) {
+                    errorMsg.textContent = "Data musi mieścić się w ostatnich 10 latach.";
+                    dataInput.focus();
+                    return null;
+                }
                 return raw;
             }
 
@@ -1264,39 +1274,6 @@
                 }
             });
 
-            downloadPyBtn.addEventListener("click", () => {
-                const lines = savedLocations.map((item) => {
-                    const idx = pySingleQuoted(item.parcel_id);
-                    const plon = pySingleQuoted(item.crop);
-                    const data = pySingleQuoted(item.date || "");
-                    return `    Address(idx=${idx}, plon=${plon}, data=${data}),`;
-                });
-
-                const content = [
-                    "from dataclasses import dataclass",
-                    "",
-                    "",
-                    "@dataclass",
-                    "class Address:",
-                    "    idx: str",
-                    "    plon: str",
-                    "    data: str",
-                    "",
-                    "",
-                    "saved_addresses: list[Address] = [",
-                    ...lines,
-                    "]",
-                    "",
-                    "",
-                    'if __name__ == "__main__":',
-                    "    for address in saved_addresses:",
-                    "        print(address)",
-                    ""
-                ].join("\n");
-
-                triggerDownload("zapisane_adresy.py", content, "text/x-python;charset=utf-8");
-            });
-
             clearBtn.addEventListener("click", () => {
                 savedLocations = [];
                 saveToSession();
@@ -1306,7 +1283,6 @@
 
             function renderList() {
                 const hasItems = savedLocations.length > 0;
-                downloadPyBtn.disabled = !hasItems;
                 clearBtn.disabled = !hasItems;
 
                 savedListEl.innerHTML = "";

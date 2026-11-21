@@ -30,6 +30,18 @@
         .secondary:hover:not(:disabled) { background: #cbd5e1; }
         .export-btn { background: #16a34a; color: white; }
         .export-btn:hover:not(:disabled) { background: #15803d; }
+        .id-format { margin-top: 0.4rem; padding: 0.6rem 0.75rem; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; font-weight: 400; font-size: 0.8rem; color: #475569; line-height: 1.45; }
+        .id-format-title { font-weight: 600; color: #334155; margin-bottom: 0.3rem; }
+        .id-format-wzor { font-family: ui-monospace, monospace; font-size: 1.05rem; font-weight: 700; margin-bottom: 0.3rem; }
+        .id-format-wzor .sep { color: #94a3b8; }
+        .id-format ul { list-style: none; padding: 0; margin: 0 0 0.4rem 0; }
+        .id-format li { display: flex; align-items: baseline; gap: 0.4rem; }
+        .id-format .dot { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 2px; flex-shrink: 0; }
+        .seg-gm { color: #1d4ed8; } .dot.seg-gm { background: #1d4ed8; }
+        .seg-typ { color: #b45309; } .dot.seg-typ { background: #b45309; }
+        .seg-obr { color: #0f766e; } .dot.seg-obr { background: #0f766e; }
+        .seg-nr { color: #be123c; } .dot.seg-nr { background: #be123c; }
+        .id-format-tip { color: #64748b; }
         .card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 0.75rem 1rem; margin-bottom: 0.75rem; }
         .card .crop-line { margin-top: 0.25rem; color: #0f766e; font-weight: 500; }
         .card .date-line { margin-top: 0.2rem; color: #475569; font-size: 0.9rem; }
@@ -47,13 +59,29 @@
                 id="idx"
                 type="text"
                 autocomplete="off"
-                placeholder="np. 141201_1.0001.123/4"
+                placeholder="np. 143404_1.0052.208 albo 141201_1.0001.123/4"
                 required
             >
-            <span class="hint">
-                Wpisuj same cyfry — znaki <strong>_</strong> i <strong>.</strong> dodadzą się same.<br>
-                Dla arkusza mapy wpisz <strong>ar</strong> + numer i naciśnij <strong>Spację</strong> przed numerem działki (np. <em>02640110001ar112 3</em>).
-            </span>
+            <div class="id-format">
+                <div class="id-format-title">Jak wygląda identyfikator działki?</div>
+                <div class="id-format-wzor">
+                    <span class="seg seg-gm">143404</span><span class="sep">_</span><span class="seg seg-typ">1</span><span class="sep">.</span><span class="seg seg-obr">0052</span><span class="sep">.</span><span class="seg seg-nr">208</span>
+                </div>
+                <ul>
+                    <li><span class="dot seg-gm"></span><strong>6 cyfr</strong> – kod gminy (województwo, powiat, gmina)</li>
+                    <li><span class="dot seg-typ"></span><strong>1 cyfra</strong> – rodzaj gminy (np. 1 – miejska, 2 – wiejska, 4/5 – miasto/wieś w gminie miejsko-wiejskiej)</li>
+                    <li><span class="dot seg-obr"></span><strong>4 cyfry</strong> – numer obrębu ewidencyjnego</li>
+                    <li><span class="dot seg-nr"></span><strong>numer działki</strong> – np. <em>208</em> albo z ukośnikiem <em>97/44</em></li>
+                </ul>
+                <div class="id-format-tip">
+                    Wpisuj same cyfry – znaki <strong>_</strong> i <strong>.</strong> dodadzą się same (np. <em>14340410052208</em> → <em>143404_1.0052.208</em>).
+                    Ukośnik <strong>/</strong> wpisz sam.<br>
+                    Gdy w obrębie jest arkusz mapy: wpisz <strong>ar</strong> + numer arkusza, naciśnij <strong>Spację</strong> i wpisz numer działki
+                    (np. <em>02640110001ar112 3</em> → <em>026401_1.0001.AR_112.3</em>).<br>
+                    Identyfikator znajdziesz w wypisie z rejestru gruntów, decyzji podatkowej albo na mapie
+                    (przycisk „Wybierz działkę z mapy” poniżej).
+                </div>
+            </div>
         </label>
 
         <label>
@@ -92,7 +120,6 @@
     <div class="header-row">
         <h2>Zapisane adresy (<span id="count">0</span>)</h2>
         <div class="header-actions">
-            <button type="button" id="export-py-btn" class="export-btn" disabled>Pobierz .py</button>
             <button type="button" id="clear-btn" class="secondary" disabled>Wyczyść wszystko</button>
         </div>
     </div>
@@ -435,11 +462,25 @@ class Address:
         if not self.data:
             raise ValueError("Podaj datę.")
         try:
-            date.fromisoformat(self.data)
+            wybrana = date.fromisoformat(self.data)
         except ValueError as err:
             raise ValueError(
                 "Niepoprawny format daty. Wymagany format to RRRR-MM-DD."
             ) from err
+        dzis = date.today()
+        if wybrana > dzis:
+            raise ValueError("Data nie może być z przyszłości.")
+        if wybrana < najwczesniejsza_data():
+            raise ValueError("Data musi mieścić się w ostatnich 10 latach.")
+
+
+def najwczesniejsza_data() -> date:
+    """Najstarsza dozwolona data analizy: dziś minus 10 lat (29 lutego -> 28 lutego)."""
+    dzis = date.today()
+    try:
+        return dzis.replace(year=dzis.year - 10)
+    except ValueError:
+        return dzis.replace(year=dzis.year - 10, day=28)
 
 
 def populate_crop_datalist() -> None:
@@ -477,38 +518,6 @@ def save_to_session() -> None:
         set_error("Nie udało się zapisać listy w przeglądarce.")
 
 
-def build_python_export() -> str:
-    lines = [
-        "from dataclasses import dataclass",
-        "",
-        "",
-        "@dataclass",
-        "class Address:",
-        "    idx: str",
-        "    plon: str",
-        "    data: str",
-        "",
-        "",
-        "saved_addresses: list[Address] = [",
-    ]
-    for addr in saved_addresses:
-        lines.append(
-            f"    Address(idx={addr.get('idx', '')!r}, plon={addr.get('plon', '')!r}, data={addr.get('data', '')!r}),"
-        )
-    lines.extend(
-        [
-            "]",
-            "",
-            "",
-            'if __name__ == "__main__":',
-            "    for address in saved_addresses:",
-            "        print(address)",
-            "",
-        ]
-    )
-    return "\n".join(lines)
-
-
 def link_params(addr: dict) -> dict:
     """Parametry linku do raportu: działka, uprawa i (jeśli jest) data analizy."""
     params = {"teryt": addr.get("idx", ""), "uprawa": addr.get("plon", "")}
@@ -521,7 +530,6 @@ def render_addresses() -> None:
     has_items = len(saved_addresses) > 0
     document.getElementById("count").textContent = str(len(saved_addresses))
     document.getElementById("clear-btn").disabled = not has_items
-    document.getElementById("export-py-btn").disabled = not has_items
     list_el = document.getElementById("address-list")
 
     if not saved_addresses:
@@ -597,32 +605,6 @@ def handle_submit(event) -> None:
     document.getElementById("address-form").reset()
 
 
-@when("click", "#export-py-btn")
-def handle_export_py(event) -> None:
-    if not saved_addresses:
-        return
-
-    content = build_python_export()
-    blob = window.Blob.new(
-        to_js([content]),
-        to_js(
-            {"type": "text/x-python;charset=utf-8"},
-            dict_converter=window.Object.fromEntries,
-        ),
-    )
-    url = window.URL.createObjectURL(blob)
-    link = document.createElement("a")
-    link.href = url
-    link.download = "zapisane_adresy.py"
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    window.setTimeout(
-        create_once_callable(lambda: window.URL.revokeObjectURL(url)),
-        1000,
-    )
-
-
 @when("click", "#clear-btn")
 def handle_clear(event) -> None:
     saved_addresses.clear()
@@ -632,6 +614,10 @@ def handle_clear(event) -> None:
 
 # Inicjalizacja listy gatunków i odblokowanie formularza po załadowaniu Pyodide
 populate_crop_datalist()
+# kalendarz nie pozwoli wybrać daty z przyszłości ani starszej niż 10 lat
+data_input = document.getElementById("data")
+data_input.max = date.today().isoformat()
+data_input.min = najwczesniejsza_data().isoformat()
 idx_input = document.getElementById("idx")
 if idx_input.value:
     idx_input.value = format_parcel_id(idx_input.value)

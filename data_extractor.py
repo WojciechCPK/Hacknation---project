@@ -2,12 +2,14 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from typing import Tuple, Dict, Any, Optional, Union, List
 import json
+import math
 import os
 import re
 import sqlite3
 import sys
 import time
 import requests
+from pyproj import Transformer
 from shapely import wkt
 from shapely.ops import transform
 from pyproj import Transformer
@@ -52,6 +54,8 @@ class Dane_Dzialki:
     ULDK_URL = "https://uldk.gugik.gov.pl/"
     WFS_EGIB_URL = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/EGIB/WFS/UslugaZbiorcza"
     CACHE_FILE = "dzialki_cache.json"
+    TIMEOUT_WFS_S = 5          # pojedyncze zapytanie do WFS EGiB
+    LIMIT_CZASU_WFS_S = 12     # wszystkie warianty zapasowego WFS łącznie (wymóg jury: wynik < 30 s)
     HEADERS = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                       "(KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36"
@@ -180,35 +184,6 @@ class Dane_Dzialki:
         powierzchnia_ha = round(geom_2180.area / 10_000.0, 4)
         return teryt_znaleziony, geom_4326, wsp, powierzchnia_ha
 
-    def _wykryj_pole_id_wfs(self) -> List[str]:
-        """Pobiera dokładną nazwę atrybutu ID działki ze schematu WFS (DescribeFeatureType)."""
-        domyslne = ["id_dzialki", "ID_DZIALKI", "ms:id_dzialki", "ms:ID_DZIALKI"]
-        try:
-            resp = requests.get(
-                self.WFS_EGIB_URL,
-                params={
-                    "service": "WFS",
-                    "version": "2.0.0",
-                    "request": "DescribeFeatureType",
-                    "typenames": "ms:dzialki",
-                },
-                headers=self.HEADERS,
-                timeout=10,
-            )
-            if resp.status_code == 200:
-                root = ET.fromstring(resp.content)
-                wykryte = []
-                for el in root.iter():
-                    if el.tag.endswith("element"):
-                        nazwa = el.attrib.get("name", "")
-                        if "dzialk" in nazwa.lower() and "num" not in nazwa.lower():
-                            wykryte.append(nazwa)
-                if wykryte:
-                    return wykryte + [p for p in domyslne if p not in wykryte]
-        except Exception:
-            pass
-        return domyslne
-
     @staticmethod
     def _tresc_bledu_wfs(tekst: str) -> str:
         """Z raportu błędu OGC (ExceptionReport) wyciąga właściwy komunikat zamiast nagłówka XML."""
@@ -265,15 +240,21 @@ class Dane_Dzialki:
         headers = {**self.HEADERS, "Accept": "application/xml, text/xml, */*"}
         pola = ["ID_DZIALKI", "ms:ID_DZIALKI"]
         bledy: List[str] = []
+        termin = time.monotonic() + self.LIMIT_CZASU_WFS_S  # cały zapas WFS najwyżej tyle sekund
 
         for pole in pola:
             for opis, kwargs in self._zapytania_wfs_by_id(teryt, pole):
+                pozostalo = termin - time.monotonic()
+                if pozostalo <= 1:
+                    bledy.append("przekroczony limit czasu zapasowego WFS")
+                    break
+                timeout = min(self.TIMEOUT_WFS_S, pozostalo)
                 try:
                     if "data" in kwargs:
                         resp = requests.post(self.WFS_EGIB_URL, headers={**headers, "Content-Type": "text/xml; charset=utf-8"},
-                                             timeout=15, **kwargs)
+                                             timeout=timeout, **kwargs)
                     else:
-                        resp = requests.get(self.WFS_EGIB_URL, headers=headers, timeout=15, **kwargs)
+                        resp = requests.get(self.WFS_EGIB_URL, headers=headers, timeout=timeout, **kwargs)
                 except Exception as err:
                     bledy.append(f"{opis}: {str(err)[:120]}")
                     continue
@@ -338,7 +319,7 @@ class Dane_Dzialki:
             "startIndex": "0",
             "count": "5",
         }
-        resp = requests.get(self.WFS_EGIB_URL, params=params, headers=headers, timeout=18)
+        resp = requests.get(self.WFS_EGIB_URL, params=params, headers=headers, timeout=self.TIMEOUT_WFS_S)
         if resp.status_code != 200 or not resp.text.strip():
             raise ValueError(f"HTTP {resp.status_code}: {resp.text[:250].strip()}")
 

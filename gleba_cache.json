@@ -16,5 +16,29 @@
     "prochnica_proc": 7.78,
     "zrodlo": "ISRIC SoilGrids v2.0 (0–30 cm, rozdzielczość 250 m)",
     "ostrzezenie": null
+  },
+  "v2_52.2498_21.1482": {
+    "kategoria_gleby": "lekka",
+    "prochnica_proc": 8.72,
+    "zrodlo": "ISRIC SoilGrids v2.0 (0–30 cm, rozdzielczość 250 m)",
+    "ostrzezenie": null
+  },
+  "v2_52.2679_21.2266": {
+    "kategoria_gleby": "lekka",
+    "prochnica_proc": 12.58,
+    "zrodlo": "ISRIC SoilGrids v2.0 (0–30 cm, rozdzielczość 250 m)",
+    "ostrzezenie": null
+  },
+  "v2_52.5465_20.2517": {
+    "kategoria_gleby": "lekka",
+    "prochnica_proc": 4.84,
+    "zrodlo": "ISRIC SoilGrids v2.0 (0–30 cm, rozdzielczość 250 m)",
+    "ostrzezenie": null
+  },
+  "v2_52.173_20.495": {
+    "kategoria_gleby": "lekka",
+    "prochnica_proc": 4.87,
+    "zrodlo": "ISRIC SoilGrids v2.0 (0–30 cm, rozdzielczość 250 m)",
+    "ostrzezenie": null
   }
 }

@@ -203,19 +203,19 @@ def analiza(uprawa: str, teryt: str | None = None, lat: float | None = None, lon
     if wejscie.estimated_awc_mm is not None:
         ograniczenia.append(f"Pojemność wodna gleby oszacowana z kategorii „{dane.kategoria_gleby}” "
                             f"(ok. {wejscie.estimated_awc_mm:.0f} mm) – wartość orientacyjna.")
-    if (date.today() - data_analizy).days > 5:
-        ograniczenia.append("Dla daty historycznej w miejsce prognozy użyto rzeczywistych opadów "
-                            "z 14 dni po dacie analizy.")
+    if dane.prognoza_opadow_7_14d is None:
+        ograniczenia.append("Prognoza opadów niedostępna (np. dla daty historycznej) – "
+                            "rekomendacja nawadniania nie uwzględnia opadów w kolejnych 14 dniach.")
 
-    # ostrzeżenia modułów pobierania + ograniczenia silnika, bez powtórzeń
+    # silnik łączy już ostrzeżenia i źródła z ekstraktora ze swoimi - usuwamy tylko powtórzenia
     wszystkie_ograniczenia: list[str] = []
-    for o in list(dane.ostrzezenia_i_braki) + raport.limitations_and_uncertainty + ograniczenia:
+    for o in raport.ostrzezenia_i_braki + ograniczenia:
         if o and o not in wszystkie_ograniczenia:
             wszystkie_ograniczenia.append(o)
-
-    zrodla = raport.data_sources_used + [
-        f"{nazwa.replace('_', ' ')}: {opis_zr}" for nazwa, opis_zr in dane.zrodla_danych.items()
-    ]
+    zrodla: list[str] = []
+    for z in raport.zrodla_danych:
+        if z and z not in zrodla:
+            zrodla.append(z)
 
     geometria = None
     if dane.geometria:

@@ -62,7 +62,50 @@ class Dane_RzezbyTerenu:
         self.to_2180 = Transformer.from_crs("EPSG:4326", "EPSG:2180", always_xy=True)
         self.to_4326 = Transformer.from_crs("EPSG:2180", "EPSG:4326", always_xy=True)
 
+    @staticmethod
+    def _pobierz_krotko(url: str, params: Optional[dict] = None, limit_bajtow: int = 4096) -> str:
+        """GET, ale czyta najwyżej `limit_bajtow` odpowiedzi (nie ściąga setek KB, gdy usługa zwróci śmieci)."""
+        with requests.get(url, params=params, timeout=8, stream=True) as resp:
+            resp.raise_for_status()
+            dane = resp.raw.read(limit_bajtow, decode_content=True)
+        return dane.decode("utf-8", errors="replace")
+
+    @staticmethod
+    def _wysokosc_ok(h: float) -> bool:
+        # -9999 itp. = brak danych; dokładnie 0 GUGiK zwraca dla punktu poza zasięgiem NMT
+        return math.isfinite(h) and h > -500 and h != 0.0
+
+    def _wysokosci_z_listy(self, tekst: str, n: int) -> Optional[list[float]]:
+        """Odczyt odpowiedzi GetHByPointList niezależnie od separatorów (przecinki, nowe linie, spacje).
+        Format z dokumentacji: 'x y h,x y h,...' - bierzemy co trzecią liczbę."""
+        tokeny = re.findall(r"-?\d+(?:\.\d+)?", tekst)
+        if any(len(t) > 20 for t in tokeny):   # np. ciąg "010101..." zamiast współrzędnych i wysokości
+            return None
+        liczby = [float(t) for t in tokeny]
+        if len(liczby) == 3 * n:
+            wys = liczby[2::3]
+        elif len(liczby) == n:          # gdyby usługa zwróciła same wysokości
+            wys = liczby
+        else:
+            return None
+        return wys if all(self._wysokosc_ok(h) for h in wys) else None
+
+    def _wysokosc_punktu(self, x_pl: float, y_pl: float) -> float:
+        """GetHbyXY dla jednego punktu (x = northing, y = easting w PUWG 1992)."""
+        tekst = self._pobierz_krotko(
+            self.GUGIK_NMT_URL,
+            params={"request": "GetHbyXY", "x": f"{x_pl:.2f}", "y": f"{y_pl:.2f}"},
+            limit_bajtow=64,
+        ).strip().replace(",", ".")
+        if not re.fullmatch(r"-?\d{1,5}(?:\.\d+)?", tekst):
+            raise RuntimeError(f"NMT GUGiK: niepoprawna odpowiedź dla punktu ({tekst[:40]!r}...)")
+        h = float(tekst)
+        if not self._wysokosc_ok(h):
+            raise RuntimeError(f"NMT GUGiK: brak wysokości dla punktu ({tekst!r})")
+        return h
+
     def _pobierz_wysokosci_gugik(self, punkty_2180) -> list[float]:
+        # GUGiK oczekuje "x y" w konwencji geodezyjnej: x = northing, y = easting
         lista_str = ",".join(f"{n:.2f} {e:.2f}" for e, n in punkty_2180)
         resp = requests.get(
             self.GUGIK_NMT_URL,

@@ -99,6 +99,7 @@
                 <label class="check">
                     <input type="checkbox" id="nawadnianie-input"> Mam instalację nawadniającą
                 </label>
+                <span style="font-size:0.78rem; color:#64748b; font-weight:400;">Zmienia zalecenie w punkcie 3 (dawka i termin nawadniania).</span>
                 <button type="submit" class="print-btn secondary-btn">Przelicz raport</button>
             </form>
         </div>
@@ -122,7 +123,8 @@
         const mm = (v) => v === null || v === undefined ? "brak danych"
             : `${v < 0 ? "−" : ""}${Math.abs(v).toLocaleString("pl-PL", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} mm`;
         const plDate = (iso) => iso ? iso.split("-").reverse().join(".") : "";
-        const today = () => new Date().toISOString().slice(0, 10);
+        const isoLokalnie = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        const today = () => isoLokalnie(new Date());
 
         const RYZYKO = {
             "KRYTYCZNE": { tekst: "Krytyczne ryzyko suszy", klasa: "", kolor: "#dc2626", rada: "advice-danger" },
@@ -299,6 +301,7 @@
 
         // Formularz: zmiana daty / nawadniania -> nowy adres i ponowna analiza
         dataInput.max = today();
+        dataInput.min = (() => { const d = new Date(); d.setFullYear(d.getFullYear() - 10); return isoLokalnie(d); })();
         dataInput.value = params.get("data") || today();
         nawInput.checked = params.get("nawadnianie") === "true";
         document.getElementById("param-form").addEventListener("submit", (e) => {
@@ -307,6 +310,11 @@
             if (nawInput.checked) params.set("nawadnianie", "true"); else params.delete("nawadnianie");
             history.replaceState(null, "", "?" + params);
             load();
+        });
+
+        // Zaznaczenie / odznaczenie "Mam instalację nawadniającą" od razu przelicza raport
+        nawInput.addEventListener("change", () => {
+            document.getElementById("param-form").requestSubmit();
         });
 
         load();
