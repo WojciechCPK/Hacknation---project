@@ -86,9 +86,9 @@
         @media print { .param-form, .back-link { display: none !important; } }
     </style>
     <!-- czcionka z naszego serwera (bez Google Fonts): mniej połączeń, tekst od razu widoczny -->
-    <link rel="preload" href="/czcionki/atkinson-hyperlegible-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="preload" href="/czcionki/atkinson-hyperlegible-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="/czcionki/czcionki.css">
+    <link rel="preload" href="czcionki/atkinson-hyperlegible-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="czcionki/atkinson-hyperlegible-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="czcionki/czcionki.css">
     <style id="motyw">
         /* ===== Motyw „Pole i woda” – wspólny dla wszystkich stron ===== */
         :root {
@@ -361,7 +361,7 @@
 
     <script>
     (() => {
-        const API = window.API_BASE || ""; // config.js: pusty na stronie www, adres serwera w aplikacji mobilnej
+        const API = (window.API_BASE || "").replace(/\/+$/, ""); // config.js: pusty na www, adres serwera w aplikacji; bez końcowego "/" (inaczej "//api/..." = 404)
         const main = document.getElementById("raport");
         const params = new URLSearchParams(location.search);
         const dataInput = document.getElementById("data-input");

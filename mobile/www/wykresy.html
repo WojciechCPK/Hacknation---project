@@ -329,10 +329,10 @@
     <nav>
         <div>
             <div class="nav-brand">
-                <a href="index.html"><img src="grafika/wodopoj-logo.png" alt="Wodopój – strona główna" width="549" height="124"></a>
+                <a href="/"><img src="grafika/wodopoj-logo.png" alt="Wodopój – strona główna" width="549" height="124"></a>
                 <p>Wodopój – źródło trafnych decyzji!</p>
             </div>
-            <a href="index.html" class="back-link">← Wróć do listy działek</a>
+            <a href="/" class="back-link">← Wróć do listy działek</a>
             <h3>Spis treści</h3>
             <ul>
                 <li><a href="#ocena-wilgotnosci">1. Ocena wilgotności i podatności</a></li>
@@ -361,7 +361,7 @@
 
     <script>
     (() => {
-        const API = window.API_BASE || ""; // config.js: pusty na stronie www, adres serwera w aplikacji mobilnej
+        const API = (window.API_BASE || "").replace(/\/+$/, ""); // config.js: pusty na www, adres serwera w aplikacji; bez końcowego "/" (inaczej "//api/..." = 404)
         const main = document.getElementById("raport");
         const params = new URLSearchParams(location.search);
         const dataInput = document.getElementById("data-input");
@@ -600,7 +600,7 @@
         }
 
         function pokazBlad(tekst) {
-            main.innerHTML = `<div class="state-box error"><strong>Nie udało się wygenerować raportu.</strong><p>${esc(tekst)}</p><a href="index.html">← Wróć do listy</a></div>`;
+            main.innerHTML = `<div class="state-box error"><strong>Nie udało się wygenerować raportu.</strong><p>${esc(tekst)}</p><a href="/">← Wróć do listy</a></div>`;
         }
 
         /** Czyta strumień Server-Sent Events i woła onZdarzenie dla każdego bloku "data: {...}". */

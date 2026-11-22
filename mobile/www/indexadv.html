@@ -430,7 +430,7 @@
 <body>
     <header class="masthead">
         <div class="masthead-inner">
-            <a class="masthead-logo" href="index.html"><img src="grafika/wodopoj-logo.png" alt="Wodopój – strona główna" width="549" height="124"></a>
+            <a class="masthead-logo" href="/"><img src="grafika/wodopoj-logo.png" alt="Wodopój – strona główna" width="549" height="124"></a>
             <div>
                 <p class="masthead-name">Wodopój – źródło trafnych decyzji!</p>
                 <p class="masthead-sub">Sprawdź, czy Twojej uprawie grozi susza i jak zatrzymać wodę na polu.</p>
@@ -438,7 +438,7 @@
         </div>
     </header>
     <div class="tytul-strony">
-        <a class="powrot" href="index.html">← Wróć do listy działek</a>
+        <a class="powrot" href="/">← Wróć do listy działek</a>
         <h1>Wybierz działkę na mapie</h1>
         <p>Kliknij swoje pole albo wpisz adres. Numer działki pobierze się sam.</p>
     </div>
@@ -540,7 +540,7 @@
             const TILE_SIZE = 256;
             const MIN_ZOOM = 2;
             const MAX_ZOOM = 18;
-            const API = window.API_BASE || ""; // config.js: pusty na stronie www, adres serwera w aplikacji mobilnej
+            const API = (window.API_BASE || "").replace(/\/+$/, ""); // config.js: pusty na www, adres serwera w aplikacji; bez końcowego "/" (inaczej "//api/..." = 404)
             const STORAGE_KEY = "dzialki_sesja"; // sessionStorage: wspólne z index.html, tylko dla tej karty
 
             const POLAND_BOUNDS = {

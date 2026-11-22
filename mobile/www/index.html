@@ -192,7 +192,7 @@
 <body>
     <header class="masthead">
         <div class="masthead-inner">
-            <a class="masthead-logo" href="index.html"><img src="grafika/wodopoj-logo.png" alt="Wodopój – strona główna" width="549" height="124"></a>
+            <a class="masthead-logo" href="/"><img src="grafika/wodopoj-logo.png" alt="Wodopój – strona główna" width="549" height="124"></a>
             <div>
                 <p class="masthead-name">Wodopój – źródło trafnych decyzji!</p>
                 <p class="masthead-sub">Sprawdź, czy Twojej uprawie grozi susza i jak zatrzymać wodę na polu.</p>
@@ -272,7 +272,7 @@
     <script>
         (() => {
             // Logika formularza w czystym JS (wcześniej PyScript: kilkanaście MB Pythona ładowanego w przeglądarce).
-            const API = window.API_BASE || ""; // config.js: pusty na stronie www, adres serwera w aplikacji mobilnej
+            const API = (window.API_BASE || "").replace(/\/+$/, ""); // config.js: pusty na www, adres serwera w aplikacji; bez końcowego "/" (inaczej "//api/..." = 404)
             const STORAGE_KEY = "dzialki_sesja"; // sessionStorage: wspólne z indexadv.html, tylko dla tej karty przeglądarki
             const SEPARATORS = new Set(["_", ".", " "]);
 

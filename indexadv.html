@@ -291,9 +291,9 @@
         }
     </style>
     <!-- czcionka z naszego serwera (bez Google Fonts): mniej połączeń, tekst od razu widoczny -->
-    <link rel="preload" href="/czcionki/atkinson-hyperlegible-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="preload" href="/czcionki/atkinson-hyperlegible-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="/czcionki/czcionki.css">
+    <link rel="preload" href="czcionki/atkinson-hyperlegible-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="czcionki/atkinson-hyperlegible-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="czcionki/czcionki.css">
     <!-- kafelki mapy: połączenie z serwerem Esri nawiązywane od razu, zanim mapa poprosi o pierwszy kafelek -->
     <link rel="preconnect" href="https://server.arcgisonline.com" crossorigin>
     <link rel="dns-prefetch" href="https://photon.komoot.io">
@@ -540,7 +540,7 @@
             const TILE_SIZE = 256;
             const MIN_ZOOM = 2;
             const MAX_ZOOM = 18;
-            const API = window.API_BASE || ""; // config.js: pusty na stronie www, adres serwera w aplikacji mobilnej
+            const API = (window.API_BASE || "").replace(/\/+$/, ""); // config.js: pusty na www, adres serwera w aplikacji; bez końcowego "/" (inaczej "//api/..." = 404)
             const STORAGE_KEY = "dzialki_sesja"; // sessionStorage: wspólne z index.html, tylko dla tej karty
 
             const POLAND_BOUNDS = {
