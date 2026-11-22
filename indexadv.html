@@ -1,11 +1,14 @@
 <!DOCTYPE html>
 <html lang="pl">
 <head>
-    <script src="config.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- adres serwera API: na stronie www pusty (ten sam serwer), w aplikacji mobilnej ustawiany przez mobile/package.json -->
+    <script src="config.js"></script>
+    <link rel="icon" type="image/png" href="grafika/wodopoj-ikona.png">
+    <link rel="apple-touch-icon" href="grafika/wodopoj-ikona-180.png">
     <meta name="referrer" content="no-referrer-when-downgrade">
-    <title>Wybór działki i plonu - czysty JavaScript</title>
+    <title>Wybierz działkę na mapie – Wodopój</title>
 
     <style>
         * {
@@ -287,9 +290,13 @@
             color: #0f766e;
         }
     </style>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&display=swap">
+    <!-- czcionka z naszego serwera (bez Google Fonts): mniej połączeń, tekst od razu widoczny -->
+    <link rel="preload" href="/czcionki/atkinson-hyperlegible-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/czcionki/atkinson-hyperlegible-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/czcionki/czcionki.css">
+    <!-- kafelki mapy: połączenie z serwerem Esri nawiązywane od razu, zanim mapa poprosi o pierwszy kafelek -->
+    <link rel="preconnect" href="https://server.arcgisonline.com" crossorigin>
+    <link rel="dns-prefetch" href="https://photon.komoot.io">
     <style id="motyw">
         /* ===== Motyw „Pole i woda” – wspólny dla wszystkich stron ===== */
         :root {
@@ -312,18 +319,27 @@
             font-size: 17px;
             line-height: 1.5;
         }
-        /* Pasek z nazwą: bruzdy pola + linia wody */
-        .masthead {
+        /* Nagłówek: logo Wodopój na bieli (na zieleni ginie), pod nim pasek bruzd pola i linia wody */
+        .masthead { background: #fff; color: var(--tekst); }
+        .masthead::after {
+            content: ""; display: block; height: 12px;
             background-color: var(--run);
             background-image: repeating-linear-gradient(115deg,
-                rgba(255,255,255,0.07) 0 14px, rgba(255,255,255,0) 14px 34px);
-            color: #fff;
+                rgba(255,255,255,0.10) 0 14px, rgba(255,255,255,0) 14px 34px);
             border-bottom: 5px solid var(--woda);
         }
-        .masthead-inner { max-width: 920px; margin: 0 auto; padding: 18px 20px 20px; }
-        .masthead-name { margin: 0; font-size: 1.55rem; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; }
-        .masthead-sub { margin: 4px 0 0; font-size: 1rem; color: #DCEBD6; max-width: 60ch; }
-        .masthead a { color: #fff; }
+        .masthead-inner {
+            max-width: 920px; margin: 0 auto; padding: 14px 20px;
+            display: flex; align-items: center; flex-wrap: wrap; gap: 10px 28px;
+        }
+        .masthead-logo { display: block; line-height: 0; flex-shrink: 0; }
+        .masthead-logo img { height: 52px; width: auto; }
+        .masthead-name { margin: 0; font-size: 1.3rem; font-weight: 700; line-height: 1.25; color: var(--run-ciemna); }
+        .masthead-sub { margin: 2px 0 0; font-size: 1rem; color: var(--szary); max-width: 60ch; }
+        @media (max-width: 560px) {
+            .masthead-logo img { height: 40px; }
+            .masthead-name { font-size: 1.15rem; }
+        }
 
         h1, h2, h3 { color: var(--tekst); }
         h1 { font-size: 1.6rem; line-height: 1.2; }
@@ -414,8 +430,11 @@
 <body>
     <header class="masthead">
         <div class="masthead-inner">
-            <p class="masthead-name">Asystent wody na działce</p>
-            <p class="masthead-sub">Sprawdź, czy Twojej uprawie grozi susza i jak zatrzymać wodę na polu.</p>
+            <a class="masthead-logo" href="/"><img src="grafika/wodopoj-logo.png" alt="Wodopój – strona główna" width="549" height="124"></a>
+            <div>
+                <p class="masthead-name">Wodopój – źródło trafnych decyzji!</p>
+                <p class="masthead-sub">Sprawdź, czy Twojej uprawie grozi susza i jak zatrzymać wodę na polu.</p>
+            </div>
         </div>
     </header>
     <div class="tytul-strony">
@@ -521,6 +540,7 @@
             const TILE_SIZE = 256;
             const MIN_ZOOM = 2;
             const MAX_ZOOM = 18;
+            const API = window.API_BASE || ""; // config.js: pusty na stronie www, adres serwera w aplikacji mobilnej
             const STORAGE_KEY = "dzialki_sesja"; // sessionStorage: wspólne z index.html, tylko dla tej karty
 
             const POLAND_BOUNDS = {
@@ -772,6 +792,7 @@
             let pinCoords = null;
             let currentParcelId = null;
             let activeLookupId = 0;
+            let searchController = null; // przerywa poprzednie wyszukiwanie adresu, gdy rolnik szuka ponownie
             let savedLocations = [];
             const renderedTiles = new Map();
 
@@ -1081,9 +1102,17 @@
                 currentParcelId = null;
                 updateButtonsState();
 
+                if (searchController) searchController.abort();
+                const controller = new AbortController();
+                searchController = controller;
+                const btnText = searchAddressBtn.textContent;
+                searchAddressBtn.disabled = true;
+                searchAddressBtn.textContent = "Szukam…";
+
                 try {
                     const res = await fetch(
-                        `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=1`
+                        `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=1`,
+                        { signal: controller.signal }
                     );
                     if (!res.ok) throw new Error("HTTP " + res.status);
 
@@ -1100,7 +1129,14 @@
                     if (zoom < 15) zoom = 15;
                     selectLocation(lat, lng, true, feature.properties);
                 } catch (err) {
+                    if (err.name === "AbortError") return; // zastąpione nowszym wyszukiwaniem
                     setParcelState("error", "ERROR: Błąd wyszukiwania adresu (" + err.message + ").");
+                } finally {
+                    if (searchController === controller) {
+                        searchController = null;
+                        searchAddressBtn.disabled = false;
+                        searchAddressBtn.textContent = btnText;
+                    }
                 }
             }
 
@@ -1172,9 +1208,17 @@
                 return { address: `${lat}, ${lng}`, countryCode: "" };
             }
 
+            /** Serwer zaczyna w tle pobierać dane działki, zanim rolnik kliknie „Analizuj”. */
+            function przygotujWTle(teryt, data) {
+                if (!teryt) return;
+                const q = new URLSearchParams({ teryt });
+                if (data) q.set("data", data);
+                fetch(`${API}/api/przygotuj?` + q, { keepalive: true }).catch(() => {});
+            }
+
             async function fetchParcelFromULDK(lat, lng) {
                 // przez nasz serwer (/api/uldk/punkt), a nie prosto do GUGiK - przeglądarka bywa blokowana
-                const url = `${window.API_BASE}/api/uldk/punkt?lat=${lat}&lon=${lng}`;
+                const url = `${API}/api/uldk/punkt?lat=${lat}&lon=${lng}`;
 
                 const res = await fetch(url, { cache: "no-store" });
                 if (!res.ok) {
@@ -1287,6 +1331,7 @@
                 }
 
                 currentParcelId = uldk.id;
+                przygotujWTle(uldk.id, null); // gleba, rzeźba, woda nie zależą od daty - pobieramy od razu
                 setParcelState("ok", `ID działki: ${uldk.id}`);
                 const metaParts = [
                     uldk.voivodeship && `woj. ${uldk.voivodeship}`,
@@ -1388,6 +1433,7 @@
                 savedLocations.push(entry);
                 saveToSession();
                 renderList();
+                przygotujWTle(entry.parcel_id, entry.date); // teraz znana data: pogoda i satelita też w tle
                 plonInput.value = "";
                 dataInput.value = "";
                 setStatus(`Dodano: ${entry.parcel_id} | ${entry.crop} | ${entry.date}`, "#0f766e");

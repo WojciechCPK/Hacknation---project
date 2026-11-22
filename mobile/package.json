@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "sync:demo": "powershell -Command \"New-Item -ItemType Directory -Force -Path www | Out-Null; Copy-Item ..\\*.html www\\; Set-Content www\\config.js 'window.API_BASE = \\\"https://twoj-adres.trycloudflare.com\\\";'; npx cap sync android\""
+    "sync:demo": "powershell -Command \"New-Item -ItemType Directory -Force -Path www | Out-Null; Copy-Item ..\\*.html www\\; Copy-Item -Recurse -Force ..\\czcionki www\\; Copy-Item -Recurse -Force ..\\grafika www\\; Set-Content www\\config.js 'window.API_BASE = \\\"https://twoj-adres.trycloudflare.com\\\";'; npx cap sync android\""
   },
   "keywords": [],
   "author": "",

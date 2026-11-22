@@ -1,6 +1,8 @@
-# Asystent wody na działce
+# Wodopój – źródło trafnych decyzji!
 
-Prototyp na Hacknation 2026 (zadanie KOWR „Zatrzymaj wodę, chroń plony”).
+![Wodopój](grafika/wodopoj-logo.png)
+
+**Wodopój** to asystent wody na działce. Prototyp na Hacknation 2026 (zadanie KOWR „Zatrzymaj wodę, chroń plony”).
 Rolnik wskazuje działkę ewidencyjną (numer albo kliknięcie na mapie), uprawę i datę, a aplikacja
 pobiera dane meteorologiczne, satelitarne, glebowe, hydrologiczne i terenowe, ocenia sytuację wodną
 działki i podaje rekomendacje retencyjne, agrotechniczne i dotyczące nawadniania.
@@ -27,8 +29,18 @@ Wdrożenie na Render (Web Service, plan Free):
 |---|---|
 | Build Command | `uv sync --locked` |
 | Start Command | `uv run uvicorn server:app --host 0.0.0.0 --port $PORT` |
+| Zmienna środowiskowa (opcjonalna) | `SATELITA_KANALY_NARAZ=0` – kanały Sentinel-2 pobierane po kolei zamiast naraz (gdy na wolnym łączu tak jest szybciej) |
+| Zmienna środowiskowa (zalecana) | `KONTAKT_APLIKACJI` = e-mail zespołu – trafia do nagłówka User-Agent zapytań do OpenStreetMap, Overpass i MET Norway, które proszą o kontakt i bez niego spowalniają albo blokują zapytania |
 
 Testy silnika rekomendacji (bez internetu): `uv run python test_brak_danych.py`
+
+Plik gleby dla Polski (raz, przed wdrożeniem; potem commit pliku `dane/gleba_polska.tif`):
+
+```bash
+uv run python przygotuj_glebe_polska.py        # 500 m, kilka MB; --krok 1 = pełne 250 m
+```
+
+Bez tego pliku gleba pobiera się na żywo z SoilGrids. Ich REST API jest w wersji beta i bywa niedostępne, wtedy aplikacja czyta te same dane wprost z plików ISRIC.
 
 ## 2. Funkcjonalności
 
@@ -47,7 +59,7 @@ Testy silnika rekomendacji (bez internetu): `uv run python test_brak_danych.py`
 ```
 przeglądarka                                  serwer (FastAPI, server.py)
 ─────────────                                 ───────────────────────────
-index.html  ─┐                                GET /api/analiza
+index.html  ─┐                                GET /api/analiza/strumien  (postęp na żywo + raport)
 indexadv.html├─ „Analizuj” ─> wykresy.html ─>   ├─ data_extractor.przetworz_ankiete()
              │                                  │    ├─ Dane_Dzialki          (ULDK → WFS EGiB → cache)
              └─ mapa ─> GET /api/uldk/punkt     │    ├─ Dane_Meteorologiczne  (Open-Meteo → NASA POWER, MET Norway)
@@ -57,6 +69,11 @@ indexadv.html├─ „Analizuj” ─> wykresy.html ─>   ├─ data_extracto
 ```
 
 - `server.py`: endpointy, walidacja, limit zapytań do analizy (`limiters.py`, 5 / 10 s na IP), mapowanie błędów (404 – działka nie istnieje, 502 – źródło nie odpowiada).
+  - `GET /api/analiza/strumien`: analiza z postępem na żywo (Server-Sent Events), używana przez `wykresy.html`;
+  - `GET /api/analiza`: ta sama analiza jednym JSON-em;
+  - `GET /api/przelicz`: przełącznik nawadniania, przelicza tylko silnik na danych z pamięci serwera;
+  - `GET /api/przygotuj`: po wybraniu działki serwer pobiera w tle glebę, rzeźbę i hydrologię (a przy znanej dacie także pogodę i satelitę) do cache;
+  - `GET /api/uldk/punkt`: numer działki dla punktu z mapy.
 - `data_extractor.py`, `gis_extractors.py`: pobieranie danych; każde źródło ma zapas i cache w plikach `*_cache.json`.
 - `algorytmDEC.py`: silnik decyzyjny oparty na regułach (bez modeli AI), z profilami 11 grup upraw (Kc, miesiące krytyczne, wrażliwość na suszę, dawki).
 - `databases.py`: modele danych (`AnalizaDzialki`), walidacja daty, zapis do SQLite.
@@ -81,9 +98,9 @@ Pilnuje tego `test_brak_danych.py`.
 | Meteorologia | **Open-Meteo** (Archive / Forecast API) | opady i ET₀: 60 dni przed datą, ta sama pora roku w 10 poprzednich latach, prognoza 14 dni |
 | Meteorologia – zapas | **NASA POWER** (Agroclimatology), **MET Norway / Yr.no** (Locationforecast) | gdy Open-Meteo zwraca limit 429 |
 | Satelita | **Sentinel-2 L2A** przez **Earth Search** (Element 84, AWS) | NDVI, NDMI z najbliższej bezchmurnej sceny przed datą |
-| Gleba | **ISRIC SoilGrids v2.0** (REST API) | uziarnienie i węgiel organiczny 0–30 cm → kategoria gleby, próchnica, szacowana pojemność wodna |
+| Gleba | **ISRIC SoilGrids v2.0**: lokalny plik dla Polski `dane/gleba_polska.tif` → REST API (`rest.isric.org`) → pliki SoilGrids czytane wprost z `files.isric.org` | uziarnienie i węgiel organiczny 0–30 cm → kategoria gleby, próchnica, szacowana pojemność wodna |
 | Ukształtowanie terenu | **NMT GUGiK** (`services.gugik.gov.pl/nmt`); zapasowo **OpenTopoData EU-DEM 25 m**, **Open-Meteo Elevation** | nachylenie i ekspozycja (siatka 3×3 punkty) |
-| Hydrologia | **OpenStreetMap** (OSM API, Overpass API) | odległość do najbliższego cieku, rowu lub zbiornika |
+| Hydrologia | **OpenStreetMap** (OSM API, a zapasowo Overpass API: overpass-api.de, private.coffee, kumi.systems) | odległość od granicy działki do najbliższego cieku, rowu lub zbiornika (do 1,5–2 km) |
 | Mapa i adresy | podkłady **Esri World Street Map / World Imagery**, **OpenStreetMap**; geokodowanie **Photon (komoot)**, **BigDataCloud** | tylko interfejs (`indexadv.html`) |
 | Uprawy | lista gatunków z **Krajowego Rejestru COBORU** wbudowana w `index.html` / `indexadv.html` | podpowiedzi i walidacja nazwy uprawy |
 
@@ -91,7 +108,9 @@ Pilnuje tego `test_brak_danych.py`.
 
 - **Na bieżąco, przy każdej analizie**: wszystkie dane z tabeli powyżej. Wynik i rekomendacje są liczone przez aplikację z tych danych, a nie wyświetlane z gotowych tekstów.
 - **Cache**: odpowiedzi źródeł są zapisywane lokalnie (`dzialki_cache.json`, `meteo_cache.json`, `rzezba_cache.json`, `satelita_cache.json`, `gleba_cache.json`, `hydro_cache.json`) i używane ponownie dla tej samej działki i daty. Pliki powstają przy pierwszej analizie (na Renderze znikają przy każdym wdrożeniu).
+- **Dzienne dane pogodowe** (opady, ET₀) są zapisywane per komórka siatki 0,1° (ok. 11 km) w folderze `meteo_dni/`. Sąsiednie działki i kolejne daty korzystają z tych samych dni, więc 10 lat danych pobiera się raz na komórkę, a nie przy każdej analizie. Najświeższe 7 dni nie są zapisywane, bo archiwa uzupełniają je z opóźnieniem.
 - **Przygotowane wcześniej (statyczne)**:
+  - `dane/gleba_polska.tif`: wycinek SoilGrids v2.0 dla Polski (ił, piasek, węgiel organiczny, średnia 0–30 cm), tworzony skryptem `przygotuj_glebe_polska.py` z plików ISRIC, _[uzupełnić datę utworzenia]_;
   - lista gatunków COBORU w plikach HTML, _[uzupełnić datę pobrania]_;
   - profile 11 grup upraw w `algorytmDEC.py` (współczynniki Kc, miesiące krytyczne, dawki, zalecenia), opracowane przez zespół na podstawie literatury agronomicznej, _[uzupełnić źródła i datę]_;
   - tabela pojemności wodnej dla kategorii gleby (`SOIL_AWC_MAP`), wartości orientacyjne.
@@ -106,8 +125,7 @@ Pilnuje tego `test_brak_danych.py`.
 | Shapely | geometria działek | BSD-3-Clause |
 | pyproj | układy współrzędnych (EPSG:2180 ↔ 4326) | MIT |
 | rasterio | odczyt pikseli Sentinel-2 (COG) | BSD-3-Clause |
-| PyScript (2026.7.2, CDN) | Python w przeglądarce (`index.html`) | Apache-2.0 |
-| Atkinson Hyperlegible (Google Fonts) | krój pisma interfejsu | SIL Open Font License 1.1 |
+| Atkinson Hyperlegible (pliki w `czcionki/`, z pakietu @fontsource 5.3.0) | krój pisma interfejsu, serwowany lokalnie | SIL Open Font License 1.1 (`czcionki/OFL.txt`) |
 
 **Sztuczna inteligencja:** aplikacja nie używa modeli AI. Ocena i rekomendacje pochodzą z jawnych reguł
 w `algorytmDEC.py`. Przy pisaniu kodu, przeglądach i dokumentacji zespół korzystał z asystentów AI
@@ -122,7 +140,7 @@ w `algorytmDEC.py`. Przy pisaniu kodu, przeglądach i dokumentacji zespół korz
 | NASA POWER | brak ograniczeń użycia, prośba o cytowanie projektu NASA POWER | |
 | MET Norway / Yr.no | **CC BY 4.0** i **NLOD 2.0**, wymagane uznanie autorstwa „MET Norway” | zapytania muszą mieć identyfikujący nagłówek User-Agent |
 | Sentinel-2 (Copernicus) przez Earth Search | dostęp do danych Sentinel jest bezpłatny, pełny i otwarty (warunki Copernicus) | |
-| ISRIC SoilGrids v2.0 | **CC BY 4.0** | REST API w wersji beta, fair use: 5 zapytań / minutę, możliwe przerwy |
+| ISRIC SoilGrids v2.0 | **CC BY 4.0** | REST API w wersji beta, fair use: 5 zapytań / minutę, możliwe przerwy; wycinek `dane/gleba_polska.tif` udostępniany na tej samej licencji, z atrybucją „ISRIC – World Soil Information, SoilGrids” |
 | OpenTopoData (EU-DEM 25 m) | publiczne API: maks. 1 zapytanie / s, 1000 / dzień | dane EU-DEM: Copernicus, _[uzupełnić warunki]_ |
 | OpenStreetMap (dane, Overpass, kafelki) | dane **ODbL**, wymagana atrybucja „© OpenStreetMap” | kafelki `tile.openstreetmap.org` według Tile Usage Policy, bez intensywnego użycia |
 | Esri World Street Map / World Imagery | warunki Esri (Master Agreement / Terms of Use), wymagana atrybucja „© Esri” | _[do sprawdzenia przed wdrożeniem produkcyjnym]_ |
@@ -131,7 +149,8 @@ w `algorytmDEC.py`. Przy pisaniu kodu, przeglądach i dokumentacji zespół korz
 
 ## 8. Znane ograniczenia
 
-- Dane meteo i glebowe pochodzą z modeli siatkowych (ok. 10 km dla meteo, 250 m dla SoilGrids), nie z pomiarów na działce.
+- Dane meteo i glebowe pochodzą z modeli siatkowych (ok. 10 km dla meteo, 250 m dla SoilGrids), nie z pomiarów na działce. Pogoda jest pobierana dla środka komórki siatki 0,1°, w której leży działka.
+- Ostatnie 60 dni i norma 10-letnia zawsze pochodzą z jednego źródła. Gdy Open-Meteo jest niedostępne (np. limit zapytań), oba okresy liczone są z NASA POWER (ET₀ wzorem Hargreavesa-Samaniego, siatka ok. 50 km), a raport informuje o tym w ograniczeniach.
 - Pojemność wodna gleby jest szacowana z kategorii gleby i próchnicy (wartość orientacyjna).
 - Dla dat historycznych nie ma prognozy opadów, więc rekomendacja nawadniania opiera się tylko na bilansie wstecznym.
 - Zachmurzenie może uniemożliwić wyliczenie NDVI/NDMI dla danej daty.

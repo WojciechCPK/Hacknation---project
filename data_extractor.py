@@ -1,10 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
-from typing import Tuple, Dict, Any, Optional, Union, List
+from typing import Tuple, Dict, Any, Optional, Union, List, Callable
+import json
 import os
 import re
 import sqlite3
 import sys
+import threading
 import time
 import requests
 from pyproj import Transformer
@@ -22,6 +24,9 @@ from databases import (
     waliduj_date_analizy,
 )
 from gis_extractors import (
+    USER_AGENT,
+    blokada_pobierania,
+    krotki_blad,
     _BezpiecznyCache,
     Dane_RzezbyTerenu,
     Dane_Satelitarne,
@@ -35,6 +40,12 @@ class DzialkaNieIstnieje(ValueError):
 
 # Format identyfikatora: WWPPGG_R.OOOO.NR (opcjonalnie z arkuszem: WWPPGG_R.OOOO.AR_N.NR)
 WZOR_ID_DZIALKI = re.compile(r"^\d{6}_\d\.\d{4}\.(?:AR_\d+\.)?[0-9A-Za-z/]+$")
+
+# Budżet czasu analizy liczony od startu (wymóg jury: wynik < 30 s)
+BUDZET_OPCJONALNE_S = 22.0   # rzeźba, satelita, gleba, hydrologia
+BUDZET_POGODA_S = 26.0       # pogoda jest wymagana do raportu, dostaje więcej czasu
+MIN_CZAS_MODULU_S = 6.0      # gdy pobieranie działki trwało długo, moduły i tak dostają chwilę
+MIN_CZAS_POGODY_S = 10.0
 
 NAZWY_MIESIECY = {
     1: "styczeń", 2: "luty", 3: "marzec", 4: "kwiecień",
@@ -51,6 +62,7 @@ class Dane_Dzialki:
     ULDK_URL = "https://uldk.gugik.gov.pl/"
     WFS_EGIB_URL = "https://mapy.geoportal.gov.pl/wss/service/PZGIK/EGIB/WFS/UslugaZbiorcza"
     CACHE_FILE = "dzialki_cache.json"
+    TIMEOUT_ULDK = (4, 8)      # (połączenie, odczyt) - sprawne ULDK odpowiada w ułamku sekundy
     TIMEOUT_WFS_S = 5          # pojedyncze zapytanie do WFS EGiB
     LIMIT_CZASU_WFS_S = 12     # wszystkie warianty zapasowego WFS łącznie (wymóg jury: wynik < 30 s)
     HEADERS = {
@@ -347,6 +359,22 @@ class Dane_Dzialki:
             "ostrzezenie": None,
         }
 
+    @classmethod
+    def zapisz_z_uldk_do_cache(cls, teryt: str, wkt_raw: str) -> None:
+        """Zapisuje działkę pobraną już przez /api/uldk/punkt, żeby /api/analiza nie pytała ULDK drugi raz."""
+        teryt = teryt.strip()
+        if not WZOR_ID_DZIALKI.match(teryt):
+            return
+        geom_wkt, wsp, pow_ha = cls(teryt, None)._parsuj_wkt_2180(wkt_raw)
+        _BezpiecznyCache.zapisz(cls.CACHE_FILE, f"v2_id_{teryt}", {
+            "teryt": teryt,
+            "geometria": geom_wkt,
+            "wspolrzedne": list(wsp),
+            "powierzchnia_ha": pow_ha,
+            "zrodlo": "ULDK GUGiK (Ewidencja Gruntów i Budynków)",
+            "ostrzezenie": None,
+        })
+
     def pobierz_dane_dzialki(self) -> Dict[str, Any]:
         # Tryb 1: Użytkownik podał numer TERYT
         if self.id_dzialki:
@@ -368,7 +396,7 @@ class Dane_Dzialki:
                     "result": "geom_wkt",
                     "srid": 2180,
                 }
-                resp = requests.get(self.ULDK_URL, params=params, headers=self.HEADERS, timeout=12)
+                resp = requests.get(self.ULDK_URL, params=params, headers=self.HEADERS, timeout=self.TIMEOUT_ULDK)
                 resp.raise_for_status()
                 linie = [l.strip() for l in resp.text.strip().splitlines() if l.strip()]
                 if linie and linie[0].startswith("-1"):
@@ -428,7 +456,7 @@ class Dane_Dzialki:
                 "result": "id,geom_wkt",
                 "srid": 2180,
             }
-            resp = requests.get(self.ULDK_URL, params=params, headers=self.HEADERS, timeout=12)
+            resp = requests.get(self.ULDK_URL, params=params, headers=self.HEADERS, timeout=self.TIMEOUT_ULDK)
             resp.raise_for_status()
             linie = [l.strip() for l in resp.text.strip().splitlines() if l.strip()]
             if len(linie) < 2 or linie[0].split()[0] != "0" or "|" not in linie[1]:
@@ -465,18 +493,82 @@ class Dane_Dzialki:
                 }
 
 
+class _DniPogodowe:
+    """Dzienne opady i ET0 per komórka siatki (0,1°) w osobnym pliku: meteo_dni/<źródło>_<lat>_<lon>.json.
+    Te same dni przydają się każdej działce w komórce i każdej dacie analizy, więc 10 lat danych
+    pobieramy raz, a nie przy każdej analizie (Open-Meteo liczy 10 lat jako ok. 260 wywołań limitu)."""
+    FOLDER = "meteo_dni"
+    _locks: Dict[str, threading.Lock] = {}
+    _meta_lock = threading.Lock()
+
+    @classmethod
+    def _lock(cls, sciezka: str) -> threading.Lock:
+        with cls._meta_lock:
+            return cls._locks.setdefault(sciezka, threading.Lock())
+
+    @classmethod
+    def _sciezka(cls, zrodlo: str, lat: float, lon: float) -> str:
+        return os.path.join(cls.FOLDER, f"{zrodlo}_{lat:.1f}_{lon:.1f}.json")
+
+    @classmethod
+    def wczytaj(cls, zrodlo: str, lat: float, lon: float) -> Dict[str, list]:
+        sciezka = cls._sciezka(zrodlo, lat, lon)
+        with cls._lock(sciezka):
+            try:
+                with open(sciezka, "r", encoding="utf-8") as f:
+                    dane = json.load(f)
+                return dane if isinstance(dane, dict) else {}
+            except (OSError, ValueError):
+                return {}
+
+    @classmethod
+    def dopisz(cls, zrodlo: str, lat: float, lon: float, nowe: Dict[str, list]) -> None:
+        if not nowe:
+            return
+        sciezka = cls._sciezka(zrodlo, lat, lon)
+        with cls._lock(sciezka):
+            try:
+                with open(sciezka, "r", encoding="utf-8") as f:
+                    dane = json.load(f)
+                if not isinstance(dane, dict):
+                    dane = {}
+            except (OSError, ValueError):
+                dane = {}
+            dane.update(nowe)
+            os.makedirs(cls.FOLDER, exist_ok=True)
+            tymczasowy = sciezka + ".tmp"
+            with open(tymczasowy, "w", encoding="utf-8") as f:
+                json.dump(dane, f, separators=(",", ":"))
+            os.replace(tymczasowy, sciezka)
+
+
 class Dane_Meteorologiczne:
+    """Pogoda dla działki: ostatnie 60 dni (+ prognoza) i norma z 10 poprzednich lat.
+    Obie wartości zawsze z TEGO SAMEGO źródła (Open-Meteo albo, przy jego awarii, NASA POWER),
+    bo różne źródła liczą ET0 różnymi metodami i porównanie z normą byłoby niespójne."""
     FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
     ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
     NASA_POWER_URL = "https://power.larc.nasa.gov/api/temporal/daily/point"
     CACHE_FILE = "meteo_cache.json"
+    DNI_OKNA = 60
+    DNI_PO_DACIE = 14          # opady po dacie analizy: zmierzone (data historyczna) albo prognoza (dziś)
+    DNI_BEZ_CACHE = 7          # najświeższych dni nie zapisujemy - archiwa uzupełniają je z opóźnieniem
+    ZRODLO_OM_PROGNOZA = "Open-Meteo Forecast API (opady, ET0 FAO-56, prognoza 14d)"
+    ZRODLO_OM_ARCHIWUM = "Open-Meteo Archive API (reanaliza ERA5, ET0 FAO-56)"
+    ZRODLO_NASA = "NASA POWER Agroclimatology (ET0 wg Hargreavesa-Samaniego)"
 
     def __init__(self, wspolrzedne: Tuple[float, float], data_analizy: Optional[Union[date, str]] = None):
-        self.lat, self.lon = wspolrzedne
+        # środek komórki siatki 0,1° (ok. 11 km): modele pogodowe i tak mają taką rozdzielczość,
+        # a wspólny punkt pozwala dzielić cache między sąsiednimi działkami
+        self.lat = round(float(wspolrzedne[0]), 1)
+        self.lon = round(float(wspolrzedne[1]), 1)
         self.data_analizy = waliduj_date_analizy(data_analizy)
+        self._lock = threading.Lock()
+        self._wynik: Optional[Dict[str, Any]] = None
+        self._blad: Optional[Exception] = None
 
     def _zapytaj_open_meteo(self, url: str, params: dict) -> dict:
-        resp = requests.get(url, params=params, timeout=20)
+        resp = requests.get(url, params=params, timeout=(4, 15))
         try:
             payload = resp.json()
         except ValueError:
@@ -499,7 +591,7 @@ class Dane_Meteorologiczne:
             "end": bezpieczny_koniec.strftime("%Y%m%d"),
             "format": "JSON",
         }
-        resp = requests.get(self.NASA_POWER_URL, params=params, timeout=25)
+        resp = requests.get(self.NASA_POWER_URL, params=params, timeout=(4, 20))
         resp.raise_for_status()
         parametry = resp.json()["properties"]["parameter"]
 
@@ -523,44 +615,65 @@ class Dane_Meteorologiczne:
 
         return dzienne
 
-    def _pobierz_dzienne_archiwalne(self, start_d: date, koniec_d: date) -> Tuple[Dict[str, Tuple[float, float]], str, Optional[str]]:
-        try:
-            params = {
-                "latitude": self.lat,
-                "longitude": self.lon,
-                "start_date": start_d.isoformat(),
-                "end_date": koniec_d.isoformat(),
-                "daily": "precipitation_sum,et0_fao_evapotranspiration",
-                "timezone": "Europe/Warsaw",
-            }
-            data = self._zapytaj_open_meteo(self.ARCHIVE_URL, params)
-            dzienne = {
-                d: (opad or 0.0, et0 or 0.0)
-                for d, opad, et0 in zip(
-                    data["time"],
-                    data["precipitation_sum"],
-                    data["et0_fao_evapotranspiration"],
-                )
-            }
-            return dzienne, "Open-Meteo Archive API (reanaliza ERA5, ET0 FAO-56)", None
-        except RuntimeError:
-            dzienne = self._pobierz_zakres_nasa_power(start_d, koniec_d)
-            return (
-                dzienne,
-                "NASA POWER Agroclimatology API (zapasowe, ET0 wg Hargreavesa-Samaniego)",
-                "Open-Meteo Archive przekroczyło limit — dane historyczne pobrano z zapasowego API NASA POWER (ET0 szacowane wzorem Hargreavesa-Samaniego).",
-            )
+    def _pobierz_archiwum_open_meteo(self, start_d: date, koniec_d: date) -> Dict[str, Tuple[float, float]]:
+        data = self._zapytaj_open_meteo(self.ARCHIVE_URL, {
+            "latitude": self.lat,
+            "longitude": self.lon,
+            "start_date": start_d.isoformat(),
+            "end_date": koniec_d.isoformat(),
+            "daily": "precipitation_sum,et0_fao_evapotranspiration",
+            "timezone": "Europe/Warsaw",
+        })
+        return {
+            d: (opad or 0.0, et0 or 0.0)
+            for d, opad, et0 in zip(data["time"], data["precipitation_sum"], data["et0_fao_evapotranspiration"])
+        }
+
+    def _dni_z_cache(self, zrodlo: str, start_d: date, koniec_d: date, pobierz) -> Dict[str, Tuple[float, float]]:
+        """Dni [start_d, koniec_d] z pliku komórki; brakujący odcinek pobiera jednym zapytaniem."""
+        zapisane = _DniPogodowe.wczytaj(zrodlo, self.lat, self.lon)
+        wszystkie = [(start_d + timedelta(days=i)).isoformat() for i in range((koniec_d - start_d).days + 1)]
+        brakujace = [d for d in wszystkie if d not in zapisane]
+        if brakujace:
+            pobrane = pobierz(date.fromisoformat(brakujace[0]), date.fromisoformat(brakujace[-1]))
+            granica = (date.today() - timedelta(days=self.DNI_BEZ_CACHE)).isoformat()
+            _DniPogodowe.dopisz(zrodlo, self.lat, self.lon,
+                                {d: [v[0], v[1]] for d, v in pobrane.items() if d <= granica})
+            zapisane = {**zapisane, **{d: [v[0], v[1]] for d, v in pobrane.items()}}
+        return {d: (float(zapisane[d][0] or 0.0), float(zapisane[d][1] or 0.0)) for d in wszystkie if d in zapisane}
+
+    def _prognoza_open_meteo(self, dni_wstecz: int) -> Dict[str, Tuple[float, float]]:
+        """Ostatnie dni + 16 dni prognozy (Forecast API); cache na bieżący dzień."""
+        dzis = date.today()
+        klucz = f"v4_prognoza_{self.lat}_{self.lon}_{dzis.isoformat()}_{dni_wstecz}"
+        z_cache = _BezpiecznyCache.wczytaj(self.CACHE_FILE, klucz)
+        if z_cache is not None:
+            return {d: (v[0], v[1]) for d, v in z_cache.items()}
+        data = self._zapytaj_open_meteo(self.FORECAST_URL, {
+            "latitude": self.lat,
+            "longitude": self.lon,
+            "daily": "precipitation_sum,et0_fao_evapotranspiration",
+            "past_days": min(92, dni_wstecz),
+            "forecast_days": 16,
+            "timezone": "Europe/Warsaw",
+        })
+        dzienne = {
+            d: (opad or 0.0, et0 or 0.0)
+            for d, opad, et0 in zip(data["time"], data["precipitation_sum"], data["et0_fao_evapotranspiration"])
+        }
+        _BezpiecznyCache.zapisz(self.CACHE_FILE, klucz, {d: [v[0], v[1]] for d, v in dzienne.items()})
+        return dzienne
 
     def _pobierz_prognoze_met_no(self) -> Optional[float]:
         """Zapasowa prognoza opadów (9 dni) z MET Norway / Yr.no na wypadek limitu 429 w Open-Meteo."""
         from datetime import datetime
 
-        headers = {"User-Agent": "HacknationKowrAgroApp/1.0"}
+        headers = {"User-Agent": USER_AGENT}  # MET Norway wymaga identyfikującego User-Agenta
         resp = requests.get(
             "https://api.met.no/weatherapi/locationforecast/2.0/compact",
             params={"lat": round(self.lat, 4), "lon": round(self.lon, 4)},
             headers=headers,
-            timeout=15,
+            timeout=(4, 8),
         )
         resp.raise_for_status()
         timeseries = resp.json().get("properties", {}).get("timeseries", [])
@@ -584,90 +697,128 @@ class Dane_Meteorologiczne:
 
         return round(suma_opadow, 2)
 
-    def pobierz_okno_i_prognoze(self, dni_wstecz: int = 60, dni_prognozy: int = 14) -> Dict[str, Any]:
-        klucz = f"v3_biezace_{round(self.lat, 2)}_{round(self.lon, 2)}_{self.data_analizy}_{dni_wstecz}_{dni_prognozy}"
-        z_cache = _BezpiecznyCache.wczytaj(self.CACHE_FILE, klucz)
-        if z_cache is not None:
-            return z_cache
+    def _opady_po_dacie(self, dzienne: Dict[str, Tuple[float, float]], dzis: date) -> Tuple[Optional[float], Optional[str]]:
+        """Suma opadów w 14 dniach od daty analizy. Dni przed dzisiaj są zmierzone (archiwum/analiza),
+        od dzisiaj - prognoza. Zwraca (suma, opis dla stopki raportu albo None przy samej prognozie)."""
+        dni = [(self.data_analizy + timedelta(days=i)).isoformat() for i in range(self.DNI_PO_DACIE)]
+        if not all(d in dzienne for d in dni):
+            return None, "Brak pełnych danych o opadach z 14 dni po dacie analizy."
+        suma = round(sum(dzienne[d][0] for d in dni), 2)
+        zmierzone = sum(1 for d in dni if d < dzis.isoformat())
+        if zmierzone == 0:
+            return suma, None  # zwykła prognoza 14-dniowa (analiza na dziś)
+        if zmierzone == self.DNI_PO_DACIE:
+            return suma, ("Opady 14 dni po dacie analizy to dane rzeczywiste (zmierzone), nie prognoza – "
+                          "zalecenie nawadniania ocenia sytuację z perspektywy tego, co faktycznie spadło.")
+        return suma, (f"Opady 14 dni po dacie analizy: {zmierzone} dni zmierzonych + "
+                      f"{self.DNI_PO_DACIE - zmierzone} dni prognozy.")
 
+    def _dane(self) -> Dict[str, Any]:
+        """Wszystkie dni potrzebne do okna 60 dni i normy 10-letniej - raz na analizę, z jednego źródła.
+        Wołane z dwóch wątków (pogoda bieżąca i 10-letnia), więc pod blokadą: drugi czeka na wynik pierwszego."""
+        with self._lock:
+            if self._blad is not None:
+                raise self._blad  # oba źródła już zawiodły - drugi wątek nie czeka drugi raz
+            if self._wynik is None:
+                try:
+                    # pobieranie w tle i analiza tej samej komórki/daty: pobiera jeden, drugi czyta już z cache
+                    with blokada_pobierania(("pogoda", self.lat, self.lon, self.data_analizy.isoformat())):
+                        self._wynik = self._wybierz_zrodlo_i_pobierz()
+                except Exception as err:
+                    self._blad = err
+                    raise
+            return self._wynik
+
+    def _wybierz_zrodlo_i_pobierz(self) -> Dict[str, Any]:
         dzis = date.today()
         dni_od_dzis = (dzis - self.data_analizy).days
         tryb_historyczny = dni_od_dzis > 0
+        swieza_data = dni_od_dzis <= 30   # archiwa mają opóźnienie - ostatnie dni bierzemy z Forecast API
+        start_10l = cofnij_lata(self.data_analizy, 10) - timedelta(days=self.DNI_OKNA)
+        koniec_10l = cofnij_lata(self.data_analizy, 1)
+        ostrzezenia: List[str] = []
 
+        # 1. Open-Meteo (ET0 metodą FAO-56): norma z archiwum, okno z archiwum albo z Forecast API
+        try:
+            # starsza data: archiwum obejmuje też 14 dni PO dacie (opady już zmierzone)
+            koniec_archiwum = koniec_10l if swieza_data else self.data_analizy + timedelta(days=self.DNI_PO_DACIE - 1)
+            dzienne = self._dni_z_cache("open-meteo", start_10l, koniec_archiwum, self._pobierz_archiwum_open_meteo)
+            if swieza_data:
+                # ostatnie ~3 miesiące + 16 dni prognozy: pokrywa okno 60 dni i 14 dni po dacie
+                biezace = self._prognoza_open_meteo(dni_od_dzis + self.DNI_OKNA)
+                dzienne = {**dzienne, **biezace}
+            prognoza, opis_po_dacie = self._opady_po_dacie(dzienne, dzis)
+            if opis_po_dacie:
+                ostrzezenia.append(opis_po_dacie)
+            return {
+                "dzienne": dzienne,
+                "prognoza": prognoza,
+                "zrodlo_okna": self.ZRODLO_OM_PROGNOZA if swieza_data else self.ZRODLO_OM_ARCHIWUM,
+                "zrodlo_normy": self.ZRODLO_OM_ARCHIWUM,
+                "ostrzezenia": ostrzezenia,
+                "tryb_historyczny": tryb_historyczny,
+                "swieza_data": swieza_data,
+            }
+        except (RuntimeError, requests.RequestException, KeyError, ValueError) as err_om:
+            powod = str(err_om)
+            if "429" in powod or "limit" in powod.lower():
+                powod = "przekroczony limit zapytań"
+            else:
+                powod = powod[:120]
+
+        # 2. NASA POWER dla OBU wartości - porównanie z normą liczone jedną metodą
+        koniec_po_dacie = self.data_analizy + timedelta(days=self.DNI_PO_DACIE - 1)
+        koniec_nasa = min(koniec_po_dacie, dzis - timedelta(days=2))
+        dzienne = self._dni_z_cache("nasa", start_10l, koniec_nasa, self._pobierz_zakres_nasa_power)
+        ostrzezenia.append(
+            f"Open-Meteo niedostępne ({powod}) — ostatnie 60 dni i normę 10-letnią pobrano z NASA POWER, "
+            "żeby porównanie z normą było liczone jedną metodą (ET0 szacowane wzorem Hargreavesa-Samaniego)."
+        )
+        zrodlo_okna = self.ZRODLO_NASA
+        zmierzone = {d: v for d, v in dzienne.items() if d >= self.data_analizy.isoformat()}
+        brakuje_dni = (koniec_po_dacie - koniec_nasa).days if koniec_nasa < koniec_po_dacie else 0
+        prognoza: Optional[float] = None
+        if brakuje_dni == 0:
+            prognoza, opis_po_dacie = self._opady_po_dacie(dzienne, dzis)
+            if opis_po_dacie:
+                ostrzezenia.append(opis_po_dacie)
+        else:
+            # część dni po dacie jeszcze nie minęła (albo NASA ich jeszcze nie ma) - dopełnia prognoza MET Norway
+            try:
+                prognoza_met = self._pobierz_prognoze_met_no() or 0.0
+                prognoza = round(sum(v[0] for v in zmierzone.values()) + prognoza_met, 2)
+                zrodlo_okna = f"{self.ZRODLO_NASA} + MET Norway Yr.no (prognoza 9d)"
+                if zmierzone:
+                    ostrzezenia.append(
+                        f"Opady 14 dni po dacie analizy: {len(zmierzone)} dni zmierzonych (NASA POWER) "
+                        "+ prognoza MET Norway na kolejne dni (do 9 dni).")
+            except Exception:
+                ostrzezenia.append("MET Norway niedostępne — brak prognozy opadów.")
+        return {
+            "dzienne": dzienne,
+            "prognoza": prognoza,
+            "zrodlo_okna": zrodlo_okna,
+            "zrodlo_normy": self.ZRODLO_NASA,
+            "ostrzezenia": ostrzezenia,
+            "tryb_historyczny": tryb_historyczny,
+            "swieza_data": swieza_data,
+        }
+
+    def pobierz_okno_i_prognoze(self, dni_wstecz: int = 60, dni_prognozy: int = 14) -> Dict[str, Any]:
+        dane = self._dane()
+        dzienne = dane["dzienne"]
         start_okna = (self.data_analizy - timedelta(days=dni_wstecz)).isoformat()
         granica = self.data_analizy.isoformat()
-        koniec_prognozy = (self.data_analizy + timedelta(days=dni_prognozy)).isoformat()
 
-        ostrzezenia: List[str] = []
-        prognoza: Optional[float] = None
+        ostrzezenia = list(dane["ostrzezenia"])
 
-        if dni_od_dzis <= 30:
-            try:
-                params = {
-                    "latitude": self.lat,
-                    "longitude": self.lon,
-                    "daily": "precipitation_sum,et0_fao_evapotranspiration",
-                    "past_days": min(92, dni_od_dzis + dni_wstecz),
-                    "forecast_days": 16,
-                    "timezone": "Europe/Warsaw",
-                }
-                data = self._zapytaj_open_meteo(self.FORECAST_URL, params)
-                dzienne = {
-                    d: (opad or 0.0, et0 or 0.0)
-                    for d, opad, et0 in zip(
-                        data["time"],
-                        data["precipitation_sum"],
-                        data["et0_fao_evapotranspiration"],
-                    )
-                }
-                zrodlo = "Open-Meteo Forecast API (opady, ET0 FAO-56, prognoza 14d)"
-                if not tryb_historyczny:
-                    prognoza = round(sum(v[0] for d, v in dzienne.items() if granica <= d < koniec_prognozy), 2)
-                else:
-                    ostrzezenia.append(
-                        "Tryb analizy historycznej — pominięto prognozę 14-dniową, aby uniknąć wykorzystania danych z przyszłości."
-                    )
-            except RuntimeError:
-                start_d = self.data_analizy - timedelta(days=dni_wstecz)
-                dzienne = self._pobierz_zakres_nasa_power(start_d, self.data_analizy)
-                if not tryb_historyczny:
-                    try:
-                        prognoza = self._pobierz_prognoze_met_no()
-                        zrodlo = "NASA POWER Agroclimatology (opady/ET0) + MET Norway Yr.no (prognoza 9d)"
-                        ostrzezenia.append(
-                            "Open-Meteo Forecast przekroczyło limit — dane 60-dniowe pobrano z NASA POWER, a prognozę 9-dniową z MET Norway (Yr.no)."
-                        )
-                    except Exception:
-                        zrodlo = "NASA POWER Agroclimatology API (zapasowe)"
-                        ostrzezenia.append(
-                            "Open-Meteo Forecast i MET Norway niedostępne — brak prognozy opadów."
-                        )
-                else:
-                    zrodlo = "NASA POWER Agroclimatology API (zapasowe)"
-                    ostrzezenia.append(
-                        "Tryb analizy historycznej — pominięto prognozę opadów."
-                    )
-        else:
-            start_d = self.data_analizy - timedelta(days=dni_wstecz)
-            dzienne, zrodlo, ostrz_arch = self._pobierz_dzienne_archiwalne(start_d, self.data_analizy)
-            if ostrz_arch:
-                ostrzezenia.append(ostrz_arch)
-            ostrzezenia.append(
-                "Tryb analizy historycznej — brak archiwalnej prognozy 14-dniowej z dnia analizy (pominięto, aby uniknąć wycieku danych z przyszłości)."
-            )
-
-        opady_okno = round(sum(v[0] for d, v in dzienne.items() if start_okna <= d < granica), 2)
-        et0_okno = round(sum(v[1] for d, v in dzienne.items() if start_okna <= d < granica), 2)
-
-        wynik = {
-            "opady_30_60d": opady_okno,
-            "et0_30_60d": et0_okno,
-            "prognoza_opadow_7_14d": prognoza,
-            "zrodlo": zrodlo,
+        return {
+            "opady_30_60d": round(sum(v[0] for d, v in dzienne.items() if start_okna <= d < granica), 2),
+            "et0_30_60d": round(sum(v[1] for d, v in dzienne.items() if start_okna <= d < granica), 2),
+            "prognoza_opadow_7_14d": dane["prognoza"],
+            "zrodlo": dane["zrodlo_okna"],
             "ostrzezenia": ostrzezenia,
         }
-        _BezpiecznyCache.zapisz(self.CACHE_FILE, klucz, wynik)
-        return wynik
 
     def pobierz_wieloletnie_10_lat(self, dni_okna: int = 60) -> Dict[str, Any]:
         """
@@ -676,15 +827,11 @@ class Dane_Meteorologiczne:
         - liczbę lat z ujemnym bilansem wodnym (P - ET0 < 0) w tym oknie,
         - 3 miesiące w roku o największym średnim niedoborze wody (podatność sezonowa).
         """
-        klucz = f"v2_sr10l_{round(self.lat, 2)}_{round(self.lon, 2)}_{self.data_analizy}_{dni_okna}"
-        z_cache = _BezpiecznyCache.wczytaj(self.CACHE_FILE, klucz)
-        if z_cache is not None:
-            return z_cache
-
-        start_10l = cofnij_lata(self.data_analizy, 10) - timedelta(days=dni_okna)
-        koniec_10l = cofnij_lata(self.data_analizy, 1)
-
-        dzienne, zrodlo, ostrz = self._pobierz_dzienne_archiwalne(start_10l, koniec_10l)
+        dane = self._dane()
+        start_10l = (cofnij_lata(self.data_analizy, 10) - timedelta(days=dni_okna)).isoformat()
+        koniec_10l = cofnij_lata(self.data_analizy, 1).isoformat()
+        # tylko dni z okresu normy (bez ostatniego roku), tak jak wcześniej
+        dzienne = {d: v for d, v in dane["dzienne"].items() if start_10l <= d <= koniec_10l}
 
         sumy_opadow = []
         sumy_et0 = []
@@ -716,23 +863,34 @@ class Dane_Meteorologiczne:
             if bilans < 0
         ][:3]
 
-        wynik = {
+        return {
             "opady_sr_10l": round(sum(sumy_opadow) / len(sumy_opadow), 2),
             "et0_sr_10l": round(sum(sumy_et0) / len(sumy_et0), 2),
             "lata_z_deficytem_10l": lata_z_deficytem,
             "miesiace_najwiekszego_deficytu": miesiace_deficytu,
-            "zrodlo": f"{zrodlo} (okres {self.data_analizy.year - 10}–{self.data_analizy.year - 1})",
-            "ostrzezenie": ostrz,
+            "zrodlo": f"{dane['zrodlo_normy']} (okres {self.data_analizy.year - 10}–{self.data_analizy.year - 1})",
+            "ostrzezenie": None,
         }
-        _BezpiecznyCache.zapisz(self.CACHE_FILE, klucz, wynik)
-        return wynik
 
 
 def przetworz_ankiete(
     ankieta: Dane_Z_Ankiet,
     data_analizy: Optional[Union[date, str]] = None,
+    na_postep: Optional[Callable[[str, str], None]] = None,
 ) -> AnalizaDzialki:
+    """na_postep(klucz, status): opcjonalne powiadomienie o postępie dla strony raportu.
+    Klucze: dzialka, pogoda, pogoda10, rzezba, satelita, gleba, hydro.
+    Statusy: start, ok, brak (moduł zwrócił brak danych), blad, limit (nie zdążył w budżecie)."""
     t0 = time.perf_counter()
+
+    def _zglos(klucz: str, status: str) -> None:
+        if na_postep is None:
+            return
+        try:
+            na_postep(klucz, status)
+        except Exception:
+            pass  # powiadomienie nie może przerwać analizy
+
     docelowa_data = waliduj_date_analizy(
         data_analizy if data_analizy is not None else ankieta.data_analizy
     )
@@ -745,7 +903,14 @@ def przetworz_ankiete(
 
     # 1. Lokalizacja i geometria (musi być pierwsza, bo wyznacza współrzędne)
     print("1/2 Pobieram geometrię i współrzędne (ULDK)...")
-    dzialka = Dane_Dzialki(ankieta.id_dzialki, ankieta.wspolrzedne).pobierz_dane_dzialki()
+    _zglos("dzialka", "start")
+    try:
+        dzialka = Dane_Dzialki(ankieta.id_dzialki, ankieta.wspolrzedne).pobierz_dane_dzialki()
+    except Exception:
+        _zglos("dzialka", "blad")
+        raise
+    _zglos("dzialka", "ok")
+    print(f"   [działka] {time.perf_counter() - t0:.1f} s")
     wspolrzedne = dzialka["wspolrzedne"]
     zrodla["geometria_dzialki"] = dzialka["zrodlo"]
     if dzialka.get("ostrzezenie"):
@@ -755,41 +920,73 @@ def przetworz_ankiete(
     print("2/2 Pobieram równolegle: pogodę (60d + 10 lat), rzeźbę terenu, Sentinel-2, glebę i hydrologię...")
     meteo_api = Dane_Meteorologiczne(wspolrzedne, data_analizy=docelowa_data)
 
-    with ThreadPoolExecutor(max_workers=6) as executor:
-        fut_biezace = executor.submit(meteo_api.pobierz_okno_i_prognoze, 60, 14)
-        fut_wieloletnie = executor.submit(meteo_api.pobierz_wieloletnie_10_lat, 60)
-        fut_rzezba = executor.submit(Dane_RzezbyTerenu(wspolrzedne).pobierz_nachylenie_i_ekspozycje)
-        fut_satelita = executor.submit(Dane_Satelitarne(wspolrzedne, docelowa_data).pobierz_ndvi_i_ndmi)
-        fut_gleba = executor.submit(Dane_Glebowe(wspolrzedne).pobierz_glebe)
-        fut_hydro = executor.submit(Dane_Hydrologiczne(wspolrzedne).pobierz_odleglosc_od_wody)
+    # Pula bez bloku `with`: `with` przy wyjściu czeka na WSZYSTKIE wątki, także te zawieszone.
+    # Moduł, który nie zdąży w budżecie, dostaje None i trafia do braków danych,
+    # a jego wątek kończy w tle i zapisuje wynik do cache na kolejne analizy.
+    t_start = time.perf_counter()
+    termin_opcjonalne = max(t_start + MIN_CZAS_MODULU_S, t0 + BUDZET_OPCJONALNE_S)
+    termin_pogoda = max(t_start + MIN_CZAS_POGODY_S, t0 + BUDZET_POGODA_S)
 
-        def _odbierz_bezpiecznie(fut, nazwa: str, domyslne: dict) -> dict:
+    def _mierz(klucz: str, nazwa: str, funkcja, *args):
+        t = time.perf_counter()
+        status = "blad"
+        try:
+            wynik = funkcja(*args)
+            zrodlo = str(wynik.get("zrodlo", "")) if isinstance(wynik, dict) else ""
+            status = "brak" if zrodlo.startswith("brak danych") else "ok"
+            return wynik
+        finally:
+            print(f"   [{nazwa}] {time.perf_counter() - t:.1f} s")
+            _zglos(klucz, status)
+
+    executor = ThreadPoolExecutor(max_workers=6)
+    try:
+        for klucz in ("pogoda", "pogoda10", "rzezba", "satelita", "gleba", "hydro"):
+            _zglos(klucz, "start")
+        fut_biezace = executor.submit(_mierz, "pogoda", "pogoda 60 dni", meteo_api.pobierz_okno_i_prognoze, 60, 14)
+        fut_wieloletnie = executor.submit(_mierz, "pogoda10", "pogoda 10 lat", meteo_api.pobierz_wieloletnie_10_lat, 60)
+        fut_rzezba = executor.submit(_mierz, "rzezba", "rzeźba terenu", Dane_RzezbyTerenu(wspolrzedne).pobierz_nachylenie_i_ekspozycje)
+        fut_satelita = executor.submit(_mierz, "satelita", "satelita", Dane_Satelitarne(wspolrzedne, docelowa_data).pobierz_ndvi_i_ndmi)
+        fut_gleba = executor.submit(_mierz, "gleba", "gleba", Dane_Glebowe(wspolrzedne).pobierz_glebe)
+        fut_hydro = executor.submit(_mierz, "hydro", "hydrologia",
+                                    Dane_Hydrologiczne(wspolrzedne, dzialka.get("geometria")).pobierz_odleglosc_od_wody)
+        klucz_futury = {fut_biezace: "pogoda", fut_wieloletnie: "pogoda10", fut_rzezba: "rzezba",
+                        fut_satelita: "satelita", fut_gleba: "gleba", fut_hydro: "hydro"}
+
+        def _odbierz_bezpiecznie(fut, nazwa: str, domyslne: dict, termin: float) -> dict:
             try:
-                return fut.result()
+                return fut.result(timeout=max(0.1, termin - time.perf_counter()))
+            except TimeoutError:
+                _zglos(klucz_futury[fut], "limit")
+                ostrzezenia.append(
+                    f"Moduł '{nazwa}' nie odpowiedział w limicie czasu — pominięto te dane w tej analizie."
+                )
             except Exception as err:
-                ostrzezenia.append(f"Błąd modułu '{nazwa}': {err}")
-                domyslne["zrodlo"] = "brak danych (błąd pobierania)"
-                return domyslne
+                ostrzezenia.append(f"Błąd modułu '{nazwa}': {krotki_blad(err)}")
+            domyslne["zrodlo"] = "brak danych (błąd pobierania)"
+            return domyslne
 
         biezace = _odbierz_bezpiecznie(fut_biezace, "pogoda bieżąca", {
             "opady_30_60d": None, "et0_30_60d": None, "prognoza_opadow_7_14d": None, "ostrzezenia": []
-        })
+        }, termin_pogoda)
         wieloletnie = _odbierz_bezpiecznie(fut_wieloletnie, "pogoda 10-letnia", {
             "opady_sr_10l": None, "et0_sr_10l": None, "lata_z_deficytem_10l": None,
             "miesiace_najwiekszego_deficytu": [], "ostrzezenie": None,
-        })
+        }, termin_pogoda)
         rzezba = _odbierz_bezpiecznie(fut_rzezba, "rzeźba terenu", {
             "nachylenie_sr": None, "ekspozycja": None, "ostrzezenie": None
-        })
+        }, termin_opcjonalne)
         satelita = _odbierz_bezpiecznie(fut_satelita, "satelita", {
             "ndvi": None, "ndwi_ndmi": None, "data_sceny": None, "ostrzezenie": None
-        })
+        }, termin_opcjonalne)
         gleba = _odbierz_bezpiecznie(fut_gleba, "gleba", {
             "kategoria_gleby": None, "prochnica_proc": None, "ostrzezenie": None
-        })
+        }, termin_opcjonalne)
         hydro = _odbierz_bezpiecznie(fut_hydro, "hydrologia", {
             "odl_od_wody_m": None, "ostrzezenie": None
-        })
+        }, termin_opcjonalne)
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
 
     # Zbieranie metadanych źródeł i ostrzeżeń (bez duplikatów)
     zrodla["meteo_biezace"] = biezace.get("zrodlo", "brak danych")

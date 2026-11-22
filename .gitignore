@@ -13,3 +13,5 @@ analizy.db
 *_cache.json
 __pycache__/
 .venv/
+# Dzienne dane pogodowe (cache per komórka siatki)
+meteo_dni/
