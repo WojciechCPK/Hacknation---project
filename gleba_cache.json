@@ -76,5 +76,89 @@
     "prochnica_proc": 7.5,
     "zrodlo": "ISRIC SoilGrids v2.0 (0–30 cm, rozdzielczość 250 m)",
     "ostrzezenie": null
+  },
+  "v2_52.2227_20.7621": {
+    "kategoria_gleby": "lekka",
+    "prochnica_proc": 7.3,
+    "zrodlo": "ISRIC SoilGrids v2.0 (0–30 cm, rozdzielczość 250 m)",
+    "ostrzezenie": null
+  },
+  "v2_54.3179_19.7638": {
+    "kategoria_gleby": "lekka",
+    "prochnica_proc": 10.18,
+    "zrodlo": "ISRIC SoilGrids v2.0 (0–30 cm, rozdzielczość 250 m)",
+    "ostrzezenie": null
+  },
+  "v2_53.5346_22.3692": {
+    "kategoria_gleby": "lekka",
+    "prochnica_proc": 11.77,
+    "zrodlo": "ISRIC SoilGrids v2.0 (0–30 cm, rozdzielczość 250 m)",
+    "ostrzezenie": null
+  },
+  "v2_53.8937_22.114": {
+    "kategoria_gleby": "lekka",
+    "prochnica_proc": 10.5,
+    "zrodlo": "ISRIC SoilGrids v2.0 (0–30 cm, rozdzielczość 250 m)",
+    "ostrzezenie": null
+  },
+  "v2_52.221_21.4429": {
+    "kategoria_gleby": "bardzo lekka",
+    "prochnica_proc": 10.11,
+    "zrodlo": "ISRIC SoilGrids v2.0 (0–30 cm, rozdzielczość 250 m)",
+    "ostrzezenie": null
+  },
+  "v2_50.4282_23.0971": {
+    "kategoria_gleby": "średnia",
+    "prochnica_proc": 7.01,
+    "zrodlo": "ISRIC SoilGrids v2.0 (0–30 cm, rozdzielczość 250 m)",
+    "ostrzezenie": null
+  },
+  "v2_52.091_19.735": {
+    "kategoria_gleby": "lekka",
+    "prochnica_proc": 9.02,
+    "zrodlo": "ISRIC SoilGrids v2.0 (0–30 cm, rozdzielczość 250 m)",
+    "ostrzezenie": null
+  },
+  "v2_53.2923_21.6731": {
+    "kategoria_gleby": "bardzo lekka",
+    "prochnica_proc": 12.29,
+    "zrodlo": "ISRIC SoilGrids v2.0 (0–30 cm, rozdzielczość 250 m)",
+    "ostrzezenie": null
+  },
+  "v2_51.2747_16.5874": {
+    "kategoria_gleby": "średnia",
+    "prochnica_proc": 4.36,
+    "zrodlo": "ISRIC SoilGrids v2.0 (0–30 cm, rozdzielczość 250 m)",
+    "ostrzezenie": null
+  },
+  "v2_53.8253_21.9953": {
+    "kategoria_gleby": "lekka",
+    "prochnica_proc": 9.64,
+    "zrodlo": "ISRIC SoilGrids v2.0 (0–30 cm, rozdzielczość 250 m)",
+    "ostrzezenie": null
+  },
+  "v2_53.4584_15.3356": {
+    "kategoria_gleby": "lekka",
+    "prochnica_proc": 6.88,
+    "zrodlo": "ISRIC SoilGrids v2.0 (0–30 cm, rozdzielczość 250 m)",
+    "ostrzezenie": null
+  },
+  "v3_52.61_18.2025": {
+    "kategoria_gleby": "lekka",
+    "prochnica_proc": 6.5,
+    "zrodlo": "ISRIC SoilGrids v2.0 (0–30 cm, rozdzielczość 250 m) – REST API",
+    "ostrzezenie": null
+  },
+  "v3_52.265_15.5675": {
+    "kategoria_gleby": "lekka",
+    "prochnica_proc": 4.47,
+    "zrodlo": "ISRIC SoilGrids v2.0 (0–30 cm, rozdzielczość 250 m) – REST API",
+    "ostrzezenie": null
+  },
+  "v3_53.8525_19.8175": {
+    "kategoria_gleby": "lekka",
+    "prochnica_proc": 13.45,
+    "zrodlo": "ISRIC SoilGrids v2.0 (0–30 cm, rozdzielczość 250 m) – REST API",
+    "ostrzezenie": null
   }
 }

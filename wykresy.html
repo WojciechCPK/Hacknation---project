@@ -42,9 +42,11 @@
         .advice p { margin: 5px 0 0 0; font-size: 0.93rem; line-height: 1.5; }
 
         /* Źródła i ograniczenia */
-        .sources-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; font-size: 0.88rem; color: #475569; }
+        .sources-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; font-size: 0.88rem; color: #475569; }
         .sources-grid ul { padding-left: 18px; margin: 6px 0 0 0; }
         .sources-grid li { margin-bottom: 6px; line-height: 1.4; }
+        /* długie słowa i adresy łamią się zamiast wypychać tekst poza kartę */
+        .report-card, .state-box { overflow-wrap: anywhere; min-width: 0; }
 
         /* Responsywność (mobile) */
         @media (max-width: 860px) {
@@ -79,9 +81,10 @@
         .data-table td:last-child { text-align: right; font-weight: 600; color: #0f172a; }
         @media print { .param-form, .back-link { display: none !important; } }
     </style>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&display=swap">
+    <!-- czcionka z naszego serwera (bez Google Fonts): mniej połączeń, tekst od razu widoczny -->
+    <link rel="preload" href="/czcionki/atkinson-hyperlegible-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/czcionki/atkinson-hyperlegible-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/czcionki/czcionki.css">
     <style id="motyw">
         /* ===== Motyw „Pole i woda” – wspólny dla wszystkich stron ===== */
         :root {
@@ -209,6 +212,101 @@
         .state-box.error { border-left: 6px solid var(--rdza) !important; }
         .state-box a { color: var(--run); font-weight: 700; }
         @media print { .nav-brand { display: none !important; } }
+
+        /* Postęp analizy na żywo i szkielet raportu (miejsce zarezerwowane, treść nie skacze) */
+        .postep-box { background: #fff; border: 1px solid var(--linia); border-radius: 12px; padding: 20px 24px; margin-bottom: 24px; }
+        .postep-naglowek { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0 0 12px; font-weight: 700; }
+        .postep-czas { color: var(--szary); font-weight: 400; font-variant-numeric: tabular-nums; }
+        .postep { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 20px; }
+        .postep li { display: flex; align-items: center; gap: 10px; min-height: 28px; color: var(--szary); }
+        .postep li .ikona { width: 20px; height: 20px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; border-radius: 50%; }
+        .postep li[data-s="czeka"] .ikona { border: 2px solid var(--linia); }
+        .postep li[data-s="start"] .ikona { border: 3px solid var(--linia); border-top-color: var(--woda); animation: obrot 0.8s linear infinite; }
+        .postep li[data-s="ok"] { color: var(--tekst); }
+        .postep li[data-s="ok"] .ikona { background: var(--run); color: #fff; }
+        .postep li[data-s="ok"] .ikona::after { content: "✓"; font-size: 0.8rem; }
+        .postep li[data-s="brak"] .ikona, .postep li[data-s="limit"] .ikona { background: #FBF3DF; color: #8A6408; }
+        .postep li[data-s="brak"] .ikona::after { content: "–"; }
+        .postep li[data-s="limit"] .ikona::after { content: "!"; }
+        .postep li[data-s="blad"] .ikona { background: #FBEDEC; color: var(--rdza); }
+        .postep li[data-s="blad"] .ikona::after { content: "✕"; font-size: 0.8rem; }
+        .postep li .opis-stanu { font-size: 0.85rem; color: var(--szary); }
+        @keyframes obrot { to { transform: rotate(360deg); } }
+        .szkielet { background: #fff; border-radius: 12px; padding: 28px 32px; margin-bottom: 32px; }
+        .szkielet .pasek { background: var(--laka); border-radius: 8px; height: 18px; margin-bottom: 14px; }
+        .szkielet .kafle { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin: 20px 0; }
+        .szkielet .kafel { background: var(--laka); border-radius: 12px; height: 84px; }
+        .szkielet .wykres { background: var(--laka); border-radius: 12px; height: 220px; }
+        main.przeliczanie > * { opacity: 0.55; transition: opacity 0.15s ease; }
+        @media (max-width: 860px) { .postep, .szkielet .kafle { grid-template-columns: 1fr; } }
+        @media (prefers-reduced-motion: reduce) { .postep li[data-s="start"] .ikona { animation: none; border-color: var(--woda); } }
+        @media print { .postep-box, .szkielet { display: none !important; } }
+
+        /* ===== Wydruk / PDF: spokojny raport na A4 zamiast zrzutu strony internetowej ===== */
+        .druk-naglowek { display: none; }
+        @page {
+            size: A4;
+            margin: 16mm 15mm 18mm;
+            @bottom-left { content: "Asystent wody na działce – raport wodny działki"; font: 8pt "Atkinson Hyperlegible", sans-serif; color: #5B6757; }
+            @bottom-right { content: "Strona " counter(page) " z " counter(pages); font: 8pt "Atkinson Hyperlegible", sans-serif; color: #5B6757; }
+        }
+        @media print {
+            html, body { background: #fff !important; }
+            body { display: block !important; font-size: 10pt !important; line-height: 1.45 !important; color: #1E2A1C !important; }
+            nav, .print-btn, .param-form, .back-link, .postep-box, .szkielet { display: none !important; }
+            main { margin: 0 !important; padding: 0 !important; max-width: none !important; width: auto !important; }
+            p, li { orphans: 3; widows: 3; }
+            a { color: inherit !important; text-decoration: none !important; }
+
+            /* nagłówek raportu: nazwa, data wygenerowania, linia w kolorze pola */
+            .druk-naglowek {
+                display: flex !important; justify-content: space-between; align-items: baseline;
+                border-bottom: 1.5pt solid var(--run); padding-bottom: 2mm; margin-bottom: 5mm;
+                font-size: 9pt; color: #5B6757;
+            }
+            .druk-naglowek strong { font-size: 11pt; color: var(--run); }
+            main > h1 { font-size: 18pt !important; margin: 0 0 1.5mm !important; }
+            .badge-status { font-size: 9pt !important; border: 1pt solid currentColor; background: none !important; padding: 0.5mm 2.5mm !important; }
+            .meta-line { font-size: 9.5pt !important; margin: 0 0 6mm !important; color: #3F4A3C !important; }
+
+            /* sekcje: bez kart i cieni, oddzielone kreską; mogą się dzielić między stronami */
+            .report-card {
+                background: none !important; box-shadow: none !important; border: none !important; border-radius: 0 !important;
+                border-top: 1pt solid #C9D4BE !important; padding: 4mm 0 0 !important; margin: 0 0 6mm !important;
+                break-inside: auto !important;
+            }
+            .report-card h2 { font-size: 13pt !important; margin: 0 0 1mm !important; color: var(--run-ciemna) !important; break-after: avoid; }
+            .report-card h3 { font-size: 10.5pt !important; margin: 4mm 0 1.5mm !important; break-after: avoid; }
+            .subtitle { font-size: 9pt !important; margin: 0 0 3mm !important; }
+
+            /* kafelki z liczbami: zawsze 2 kolumny (wydruk nie może dostać układu telefonu) */
+            .kpi-grid { grid-template-columns: 1fr 1fr !important; gap: 2.5mm !important; margin-bottom: 4mm !important; }
+            .kpi-box { background: none !important; border: 0.75pt solid #C9D4BE !important; border-radius: 2mm !important;
+                       padding: 2.5mm 3mm !important; break-inside: avoid; }
+            .kpi-label { font-size: 8.5pt !important; }
+            .kpi-val { font-size: 12pt !important; }
+            .kpi-sub { font-size: 8pt !important; }
+            .axes-info { font-size: 8.5pt !important; }
+            .report-card svg { max-height: 58mm; width: 100%; break-inside: avoid; }
+
+            /* zalecenia: kolorowa kreska z lewej zamiast wypełnionego tła - czytelne i oszczędne w tuszu */
+            .advice { background: none !important; border-radius: 0 !important; border-left-width: 2.5pt !important;
+                      padding: 1.5mm 0 1.5mm 3.5mm !important; margin-top: 2.5mm !important; break-inside: avoid; }
+            .advice strong { font-size: 9.5pt; }
+            .advice p { font-size: 10pt !important; margin-top: 0.5mm !important; }
+
+            /* źródła i ograniczenia */
+            .data-table { break-inside: avoid; }   /* ok. 16 wierszy - mieści się na stronie, nie dzielimy */
+            .sources-grid { grid-template-columns: 1fr 1fr !important; gap: 6mm !important; font-size: 8.5pt !important; color: #3F4A3C !important; }
+            .sources-grid li { margin-bottom: 1mm !important; break-inside: avoid; }
+
+            /* tabela danych wejściowych */
+            .data-table { font-size: 9pt !important; }
+            .data-table td { padding: 1.2mm 2mm !important; border-bottom: 0.5pt solid #D5DFCB !important; }
+            .data-table tr { break-inside: avoid; }
+            .data-table tr:nth-child(even) td { background: #F5F8F1 !important; }
+            * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        }
     </style>
 </head>
 <body>
@@ -321,10 +419,17 @@
             ["nachylenie_deg", "Nachylenie terenu", "°"], ["ekspozycja", "Ekspozycja", ""],
             ["odleglosc_od_wody_m", "Odległość od cieku / rowu", "m"],
         ];
-        function daneWejsciowe(d) {
+        function daneWejsciowe(d, dataAnalizy) {
             if (!d) return "";
+            const historyczna = dataAnalizy && dataAnalizy < today();
             return `<table class="data-table">${DANE.map(([k, opis, j]) => {
                 const v = d[k];
+                if (k === "opad_14d_po_dacie_mm" && typeof v === "number") {
+                    opis = historyczna ? "Opady – 14 dni po dacie analizy (zmierzone)" : "Opady – prognoza na 14 dni";
+                }
+                if (k === "odleglosc_od_wody_m" && typeof v === "number" && v < 1) {
+                    return `<tr><td>${opis}</td><td>0 m (ciek/rów przecina działkę lub biegnie wzdłuż granicy)</td></tr>`;
+                }
                 const txt = v === null || v === undefined || v === "" ? "brak danych"
                     : typeof v === "number" ? `${v.toLocaleString("pl-PL")}${j ? " " + j : ""}` : esc(v);
                 return `<tr><td>${opis}</td><td>${txt}</td></tr>`;
@@ -333,10 +438,15 @@
 
         function render(r) {
             const o = r.ocena, rek = r.rekomendacje, z = ryzyko(o.ryzyko_suszy);
-            document.title = `Raport wodny działki: ${r.dzialka.teryt}`;
+            // tytuł = domyślna nazwa pliku PDF przy "Zapisz jako PDF"
+            document.title = `Raport wodny działki ${r.dzialka.teryt} – ${plDate(r.data_analizy)}`;
             const norma = o.bilans_wodny_60d_mm !== null && o.roznica_wzgledem_10lat_mm !== null
                 ? o.bilans_wodny_60d_mm - o.roznica_wzgledem_10lat_mm : null;
             main.innerHTML = `
+                <div class="druk-naglowek">
+                    <strong>Asystent wody na działce</strong>
+                    <span>Raport wodny działki z dnia ${plDate(today())}</span>
+                </div>
                 <h1>Działka ${esc(r.dzialka.teryt)} <span class="badge-status ${z.klasa}">${z.tekst}</span></h1>
                 <p class="meta-line">
                     Uprawa: <strong>${esc(r.uprawa)}</strong> &nbsp;|&nbsp;
@@ -405,9 +515,97 @@
                         </div>
                     </div>
                     <h3>Dane wejściowe użyte w analizie</h3>
-                    ${daneWejsciowe(r.dane_wejsciowe)}
+                    ${daneWejsciowe(r.dane_wejsciowe, r.data_analizy)}
                     <p class="subtitle" style="margin-top:12px;">Czas analizy: ${esc(r.czas_analizy_s)} s</p>
                 </section>`;
+        }
+
+        // --- Postęp analizy na żywo ---
+        const MODULY = [
+            ["dzialka", "Granice działki (GUGiK)"],
+            ["pogoda", "Pogoda z ostatnich 60 dni"],
+            ["pogoda10", "Pogoda z 10 lat (norma)"],
+            ["rzezba", "Ukształtowanie terenu"],
+            ["satelita", "Zdjęcie satelitarne Sentinel-2"],
+            ["gleba", "Gleba (SoilGrids)"],
+            ["hydro", "Odległość od wody (OpenStreetMap)"],
+        ];
+        const OPIS_STANU = { brak: "brak danych", limit: "za długo – pominięto", blad: "błąd" };
+        const przelBtn = document.querySelector("#param-form button[type=submit]");
+        const przelTekst = przelBtn.textContent;
+        let zegar = null;
+        let aktywne = null; // AbortController bieżącej analizy
+
+        function zajety(tak) {
+            przelBtn.disabled = tak;
+            przelBtn.textContent = tak ? "Liczę…" : przelTekst;
+            nawInput.disabled = tak;
+        }
+
+        function pokazPostep(teryt, uprawa) {
+            const data = params.get("data") || today();
+            main.innerHTML = `
+                <h1>Działka ${esc(teryt)}</h1>
+                <p class="meta-line">Uprawa: <strong>${esc(uprawa)}</strong> &nbsp;|&nbsp; Data analizy: <strong>${plDate(data)}</strong></p>
+                <div class="postep-box" role="status" aria-live="polite">
+                    <p class="postep-naglowek"><span>Pobieram dane o działce…</span><span class="postep-czas" id="postep-czas">0 s</span></p>
+                    <ul class="postep">${MODULY.map(([k, opis]) =>
+                        `<li data-m="${k}" data-s="czeka"><span class="ikona" aria-hidden="true"></span><span>${opis} <span class="opis-stanu"></span></span></li>`).join("")}
+                    </ul>
+                </div>
+                <div class="szkielet" aria-hidden="true">
+                    <div class="pasek" style="width:55%"></div><div class="pasek" style="width:80%"></div>
+                    <div class="kafle"><div class="kafel"></div><div class="kafel"></div><div class="kafel"></div><div class="kafel"></div></div>
+                    <div class="wykres"></div>
+                </div>
+                <div class="szkielet" aria-hidden="true"><div class="pasek" style="width:40%"></div><div class="pasek"></div><div class="pasek" style="width:70%"></div></div>`;
+            const t0 = Date.now();
+            clearInterval(zegar);
+            zegar = setInterval(() => {
+                const el = document.getElementById("postep-czas");
+                if (el) el.textContent = `${Math.round((Date.now() - t0) / 1000)} s`; else clearInterval(zegar);
+            }, 1000);
+        }
+
+        function ustawModul(modul, status) {
+            const li = main.querySelector(`.postep li[data-m="${modul}"]`);
+            if (!li) return;
+            const obecny = li.dataset.s;
+            if (obecny === "limit") return; // moduł pominięty - późniejsze "ok" z tła nie trafi do raportu
+            if (status === "start" && obecny !== "czeka") return;
+            li.dataset.s = status;
+            li.querySelector(".opis-stanu").textContent = OPIS_STANU[status] ? `(${OPIS_STANU[status]})` : "";
+        }
+
+        function pokazBlad(tekst) {
+            main.innerHTML = `<div class="state-box error"><strong>Nie udało się wygenerować raportu.</strong><p>${esc(tekst)}</p><a href="/">← Wróć do listy</a></div>`;
+        }
+
+        /** Czyta strumień Server-Sent Events i woła onZdarzenie dla każdego bloku "data: {...}". */
+        async function czytajStrumien(res, onZdarzenie) {
+            const reader = res.body.getReader();
+            const dekoder = new TextDecoder();
+            let bufor = "";
+            for (;;) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                bufor += dekoder.decode(value, { stream: true });
+                let i;
+                while ((i = bufor.indexOf("\n\n")) !== -1) {
+                    const blok = bufor.slice(0, i);
+                    bufor = bufor.slice(i + 2);
+                    for (const linia of blok.split("\n")) {
+                        if (linia.startsWith("data: ")) onZdarzenie(JSON.parse(linia.slice(6)));
+                    }
+                }
+            }
+        }
+
+        function zapytanie() {
+            const q = new URLSearchParams({ teryt: params.get("teryt"), uprawa: params.get("uprawa") });
+            if (params.get("data")) q.set("data", params.get("data"));
+            if (params.get("nawadnianie") === "true") q.set("nawadnianie", "true");
+            return q;
         }
 
         async function load() {
@@ -417,17 +615,61 @@
                 main.innerHTML = `<div class="state-box error">Brak wybranej działki. <a href="/">Wróć do listy</a> i kliknij „Analizuj” przy działce.</div>`;
                 return;
             }
-            main.innerHTML = `<div class="state-box">Analizuję działkę <strong>${esc(teryt)}</strong> (${esc(uprawa)})… pobieranie danych może potrwać do ok. 30 sekund.</div>`;
-            const q = new URLSearchParams({ teryt, uprawa });
-            if (params.get("data")) q.set("data", params.get("data"));
-            if (params.get("nawadnianie") === "true") q.set("nawadnianie", "true");
+            if (aktywne) aktywne.abort();
+            const kontroler = new AbortController();
+            aktywne = kontroler;
+            pokazPostep(teryt, uprawa);
+            zajety(true);
             try {
-                const res = await fetch("/api/analiza?" + q, { cache: "no-store" });
+                const res = await fetch("/api/analiza/strumien?" + zapytanie(), { cache: "no-store", signal: kontroler.signal });
+                if (!res.ok) {
+                    const body = await res.json().catch(() => ({}));
+                    throw new Error(body.detail || `Błąd serwera (${res.status})`);
+                }
+                let koniec = false;
+                const obsluz = (zd) => {
+                    if (zd.typ === "postep") ustawModul(zd.modul, zd.status);
+                    else if (zd.typ === "wynik") { koniec = true; render(zd.raport); }
+                    else if (zd.typ === "blad") { koniec = true; pokazBlad(zd.detail || `Błąd serwera (${zd.status})`); }
+                };
+                if (res.body && res.body.getReader) {
+                    await czytajStrumien(res, obsluz);
+                } else {
+                    // starsza przeglądarka bez czytania strumienia: całość naraz
+                    (await res.text()).split("\n").filter((l) => l.startsWith("data: "))
+                        .forEach((l) => obsluz(JSON.parse(l.slice(6))));
+                }
+                if (!koniec) throw new Error("Połączenie z serwerem zostało przerwane. Spróbuj ponownie.");
+            } catch (err) {
+                if (err.name === "AbortError") return; // zastąpione nowszą analizą
+                pokazBlad(err.message);
+            } finally {
+                if (aktywne === kontroler) {
+                    aktywne = null;
+                    clearInterval(zegar);
+                    zajety(false);
+                }
+            }
+        }
+
+        /** Przełącznik nawadniania: serwer przelicza tylko zalecenia na danych z pamięci (bez pobierania). */
+        async function przeliczSzybko() {
+            if (aktywne) return load();
+            zajety(true);
+            main.classList.add("przeliczanie");
+            const y = window.scrollY;
+            try {
+                const res = await fetch("/api/przelicz?" + zapytanie(), { cache: "no-store" });
+                if (res.status === 404) return load(); // analizy nie ma w pamięci serwera - pełna analiza
                 const body = await res.json().catch(() => ({}));
                 if (!res.ok) throw new Error(body.detail || `Błąd serwera (${res.status})`);
                 render(body);
+                window.scrollTo(0, y);
             } catch (err) {
-                main.innerHTML = `<div class="state-box error"><strong>Nie udało się wygenerować raportu.</strong><p>${esc(err.message)}</p><a href="/">← Wróć do listy</a></div>`;
+                pokazBlad(err.message);
+            } finally {
+                main.classList.remove("przeliczanie");
+                if (!aktywne) zajety(false);
             }
         }
 
@@ -444,9 +686,17 @@
             load();
         });
 
-        // Zaznaczenie / odznaczenie "Mam instalację nawadniającą" od razu przelicza raport
+        // Zaznaczenie / odznaczenie "Mam instalację nawadniającą" od razu przelicza raport.
+        // Gdy data się nie zmieniła - szybkie przeliczenie samych zaleceń; gdy zmieniona - pełna analiza.
         nawInput.addEventListener("change", () => {
-            document.getElementById("param-form").requestSubmit();
+            const obecnaData = params.get("data") || today();
+            if (dataInput.value && dataInput.value !== obecnaData) {
+                document.getElementById("param-form").requestSubmit();
+                return;
+            }
+            if (nawInput.checked) params.set("nawadnianie", "true"); else params.delete("nawadnianie");
+            history.replaceState(null, "", "?" + params);
+            przeliczSzybko();
         });
 
         load();

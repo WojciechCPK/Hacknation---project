@@ -293,6 +293,28 @@ SPECIES_TO_GROUP: Dict[str, str] = {
 }
 
 
+# Czytelne nazwy kluczy ze słownika źródeł ekstraktora (data_extractor.przetworz_ankiete)
+NAZWY_ZRODEL = {
+    "geometria_dzialki": "Granice działki",
+    "meteo_biezace": "Pogoda – ostatnie 60 dni",
+    "meteo_wieloletnie": "Pogoda – norma 10-letnia",
+    "rzezba_terenu": "Ukształtowanie terenu",
+    "satelita": "Zdjęcie satelitarne",
+    "gleba": "Gleba",
+    "hydrologia": "Odległość od wody",
+}
+
+# Ogólne nazwy źródeł dopisywane przez kroki silnika (gdy brak szczegółów z ekstraktora)
+OGOLNE_ZRODLA = {
+    "Dane meteorologiczne bieżące (Open-Meteo)",
+    "Dane klimatyczne wieloletnie 10 lat (Open-Meteo / NASA POWER)",
+    "Dane satelitarne (Sentinel-2 Earth Search)",
+    "Dane glebowe (ISRIC SoilGrids v2.0)",
+    "Dane hydrologiczne (OpenStreetMap)",
+    "Numeryczny Model Terenu (NMT GUGiK / OpenTopoData)",
+}
+
+
 class WaterDecisionEngine:
     """Silnik algorytmów decyzyjnych z pełną obsługą wartości None i raportowaniem braków."""
 
@@ -336,7 +358,9 @@ class WaterDecisionEngine:
         ostrzezenia = list(getattr(analiza, "ostrzezenia_i_braki", None) or [])
         zrodla_raw = getattr(analiza, "zrodla_danych", None) or []
         if isinstance(zrodla_raw, dict):  # ekstraktor zwraca {"meteo_biezace": "Open-Meteo", ...}
-            zrodla = [f"{k.replace('_', ' ')}: {v}" for k, v in zrodla_raw.items()]
+            # "brak danych" to nie źródło - ten brak trafia już do ostrzeżeń w stopce
+            zrodla = [f"{NAZWY_ZRODEL.get(k, k.replace('_', ' '))}: {v}" for k, v in zrodla_raw.items()
+                      if v and not str(v).startswith("brak danych")]
         else:
             zrodla = list(zrodla_raw)
 
@@ -400,6 +424,11 @@ class WaterDecisionEngine:
 
         # KROK 4: Uzupełnienie stopki o lokalne ograniczenia wykryte podczas obliczeń
         self._audit_data_limitations(data, report)
+
+        # Gdy ekstraktor podał szczegółowe źródła (z nazwą usługi i okresem), ogólne nazwy dopisywane
+        # przez kroki silnika byłyby powtórzeniem - zostają tylko przy użyciu silnika bez ekstraktora.
+        if data.extractor_sources:
+            report.zrodla_danych = [z for z in report.zrodla_danych if z not in OGOLNE_ZRODLA]
 
         # Usunięcie ewentualnych duplikatów w stopce przy zachowaniu kolejności
         report.zrodla_danych = list(dict.fromkeys(report.zrodla_danych))
@@ -521,8 +550,10 @@ class WaterDecisionEngine:
             report.zrodla_danych.append("Dane hydrologiczne (OpenStreetMap)")
             if data.distance_to_water_m <= 200 and risk_score >= 40:
                 report.retention_recommendations.append(
-                    f"Działka znajduje się {data.distance_to_water_m:.0f} m od cieku/rowu wodnego – zalecane spowolnienie odpływu "
-                    "(zastawki piętrzące na rowach) w celu podniesienia poziomu wód gruntowych."
+                    ("Ciek lub rów przecina działkę albo biegnie wzdłuż jej granicy"
+                     if data.distance_to_water_m < 1 else
+                     f"Działka znajduje się {data.distance_to_water_m:.0f} m od cieku/rowu wodnego")
+                    + " – zalecane spowolnienie odpływu (zastawki piętrzące na rowach) w celu podniesienia poziomu wód gruntowych."
                 )
 
         if data.slope_deg is not None:
@@ -583,8 +614,8 @@ class WaterDecisionEngine:
         if data.forecast_precip_14d_mm is None:
             if risk_score >= 55:
                 report.irrigation_recommendation = (
-                    f"ZALECANE NAWADNIANIE ({data.crop_type}): Występuje wysoki deficyt wody (analiza dla daty historycznej – "
-                    f"brak bieżącej prognozy opadów). Rekomendowana dawka jednorazowa: {volume_info}. {crop_profile['irrigation_tip']}"
+                    f"ZALECANE NAWADNIANIE ({data.crop_type}): Występuje wysoki deficyt wody "
+                    f"(brak danych o opadach po dacie analizy). Rekomendowana dawka jednorazowa: {volume_info}. {crop_profile['irrigation_tip']}"
                 )
             else:
                 report.irrigation_recommendation = (
@@ -592,16 +623,19 @@ class WaterDecisionEngine:
                 )
             return
 
-        # Standardowa logika dla dat bieżących, gdy prognoza (is not None) jest dostępna
+        # Opady w 14 dniach po dacie: dla dzisiejszej daty to prognoza, dla daty historycznej - opady zmierzone
+        historyczna = data.analysis_date < date.today()
+        opady_po = "opady zmierzone w 14 dniach po dacie analizy" if historyczna else "prognoza opadów na 14 dni"
+
         if risk_score >= 55 and data.forecast_precip_14d_mm < 15.0:
             report.irrigation_recommendation = (
-                f"ZALECANE NAWADNIANIE ({data.crop_type}): Wysoki deficyt wody i niskie opady w prognozie 14-dniowej ({data.forecast_precip_14d_mm} mm). "
+                f"ZALECANE NAWADNIANIE ({data.crop_type}): Wysoki deficyt wody i niskie {opady_po} ({data.forecast_precip_14d_mm} mm). "
                 f"Rekomendowana dawka jednorazowa: {volume_info}. {crop_profile['irrigation_tip']}"
             )
         elif risk_score >= 40 and data.forecast_precip_14d_mm >= 20.0:
             report.irrigation_recommendation = (
-                f"WSTRZYMAĆ NAWADNIANIE: Prognoza 14-dniowa przewiduje {data.forecast_precip_14d_mm} mm opadów, "
-                "co częściowo uzupełni niedobór wilgoci. Ponowna weryfikacja po przejściu opadów."
+                f"WSTRZYMAĆ NAWADNIANIE: {opady_po[0].upper() + opady_po[1:]}: {data.forecast_precip_14d_mm} mm, "
+                "co częściowo uzupełnia niedobór wilgoci. Ponowna weryfikacja po przejściu opadów."
             )
         else:
             report.irrigation_recommendation = (
@@ -615,15 +649,20 @@ class WaterDecisionEngine:
             )
         if data.forecast_precip_14d_mm is None:
             report.ostrzezenia_i_braki.append(
-                "Brak prognozy opadów 14-dniowej (tryb analizy daty historycznej) – rekomendacja nawadniania oparta wyłącznie na bilansie wstecznym."
+                "Brak danych o opadach w 14 dniach po dacie analizy – rekomendacja nawadniania oparta wyłącznie na bilansie wstecznym."
             )
         if data.ndvi_current is None or data.ndwi_ndmi_current is None:
             report.ostrzezenia_i_braki.append(
                 "Brak bezchmurnych zobrazowań satelitarnych Sentinel-2 dla wybranej daty – ocena oparta głównie na danych meteorologicznych i glebowych."
             )
         if data.soil_category is None or data.estimated_awc_mm is None:
+            # Gdy ekstraktor zgłosił już awarię serwera gleby, nie sugerujemy "obszaru zabudowanego" -
+            # na działce rolnej wprowadzałoby to w błąd; przyczyna jest w jego ostrzeżeniu.
+            awaria_serwera = any("gleb" in w.lower() and any(z in w.lower() for z in ("niedostęp", "limicie czasu", "błąd modułu"))
+                                 for w in data.extractor_warnings)
+            przyczyna = "" if awaria_serwera else " (np. obszar zabudowany lub brak pokrycia SoilGrids)"
             report.ostrzezenia_i_braki.append(
-                "Brak danych o kategorii gleby (np. obszar zabudowany lub brak pokrycia SoilGrids) – retencja glebowa nie została uwzględniona w punktacji."
+                f"Brak danych o kategorii gleby{przyczyna} – retencja glebowa nie została uwzględniona w punktacji."
             )
         if data.area_ha is None:
             report.ostrzezenia_i_braki.append(

@@ -286,9 +286,13 @@
             color: #0f766e;
         }
     </style>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&display=swap">
+    <!-- czcionka z naszego serwera (bez Google Fonts): mniej połączeń, tekst od razu widoczny -->
+    <link rel="preload" href="/czcionki/atkinson-hyperlegible-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/czcionki/atkinson-hyperlegible-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/czcionki/czcionki.css">
+    <!-- kafelki mapy: połączenie z serwerem Esri nawiązywane od razu, zanim mapa poprosi o pierwszy kafelek -->
+    <link rel="preconnect" href="https://server.arcgisonline.com" crossorigin>
+    <link rel="dns-prefetch" href="https://photon.komoot.io">
     <style id="motyw">
         /* ===== Motyw „Pole i woda” – wspólny dla wszystkich stron ===== */
         :root {
@@ -771,6 +775,7 @@
             let pinCoords = null;
             let currentParcelId = null;
             let activeLookupId = 0;
+            let searchController = null; // przerywa poprzednie wyszukiwanie adresu, gdy rolnik szuka ponownie
             let savedLocations = [];
             const renderedTiles = new Map();
 
@@ -1080,9 +1085,17 @@
                 currentParcelId = null;
                 updateButtonsState();
 
+                if (searchController) searchController.abort();
+                const controller = new AbortController();
+                searchController = controller;
+                const btnText = searchAddressBtn.textContent;
+                searchAddressBtn.disabled = true;
+                searchAddressBtn.textContent = "Szukam…";
+
                 try {
                     const res = await fetch(
-                        `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=1`
+                        `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=1`,
+                        { signal: controller.signal }
                     );
                     if (!res.ok) throw new Error("HTTP " + res.status);
 
@@ -1099,7 +1112,14 @@
                     if (zoom < 15) zoom = 15;
                     selectLocation(lat, lng, true, feature.properties);
                 } catch (err) {
+                    if (err.name === "AbortError") return; // zastąpione nowszym wyszukiwaniem
                     setParcelState("error", "ERROR: Błąd wyszukiwania adresu (" + err.message + ").");
+                } finally {
+                    if (searchController === controller) {
+                        searchController = null;
+                        searchAddressBtn.disabled = false;
+                        searchAddressBtn.textContent = btnText;
+                    }
                 }
             }
 
@@ -1169,6 +1189,14 @@
                 } catch (_) {}
 
                 return { address: `${lat}, ${lng}`, countryCode: "" };
+            }
+
+            /** Serwer zaczyna w tle pobierać dane działki, zanim rolnik kliknie „Analizuj”. */
+            function przygotujWTle(teryt, data) {
+                if (!teryt) return;
+                const q = new URLSearchParams({ teryt });
+                if (data) q.set("data", data);
+                fetch("/api/przygotuj?" + q, { keepalive: true }).catch(() => {});
             }
 
             async function fetchParcelFromULDK(lat, lng) {
@@ -1286,6 +1314,7 @@
                 }
 
                 currentParcelId = uldk.id;
+                przygotujWTle(uldk.id, null); // gleba, rzeźba, woda nie zależą od daty - pobieramy od razu
                 setParcelState("ok", `ID działki: ${uldk.id}`);
                 const metaParts = [
                     uldk.voivodeship && `woj. ${uldk.voivodeship}`,
@@ -1387,6 +1416,7 @@
                 savedLocations.push(entry);
                 saveToSession();
                 renderList();
+                przygotujWTle(entry.parcel_id, entry.date); // teraz znana data: pogoda i satelita też w tle
                 plonInput.value = "";
                 dataInput.value = "";
                 setStatus(`Dodano: ${entry.parcel_id} | ${entry.crop} | ${entry.date}`, "#0f766e");

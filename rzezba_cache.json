@@ -76,5 +76,101 @@
     "ekspozycja": "NE",
     "zrodlo": "GUGiK NMT (siatka 1 m, obliczenia metodą Horna)",
     "ostrzezenie": null
+  },
+  "v3_52.2227_20.7621_25.0": {
+    "nachylenie_sr": 0.29,
+    "ekspozycja": "Płaski",
+    "zrodlo": "GUGiK NMT (siatka 1 m, obliczenia metodą Horna)",
+    "ostrzezenie": null
+  },
+  "v3_54.3179_19.7638_25.0": {
+    "nachylenie_sr": 0.72,
+    "ekspozycja": "W",
+    "zrodlo": "GUGiK NMT (siatka 1 m, obliczenia metodą Horna)",
+    "ostrzezenie": null
+  },
+  "v3_53.5346_22.3692_25.0": {
+    "nachylenie_sr": 1.68,
+    "ekspozycja": "SE",
+    "zrodlo": "GUGiK NMT (siatka 1 m, obliczenia metodą Horna)",
+    "ostrzezenie": null
+  },
+  "v3_50.7124_17.6734_25.0": {
+    "nachylenie_sr": 1.75,
+    "ekspozycja": "N",
+    "zrodlo": "GUGiK NMT (siatka 1 m, obliczenia metodą Horna)",
+    "ostrzezenie": null
+  },
+  "v3_53.8937_22.114_25.0": {
+    "nachylenie_sr": 4.38,
+    "ekspozycja": "SW",
+    "zrodlo": "GUGiK NMT (siatka 1 m, obliczenia metodą Horna)",
+    "ostrzezenie": null
+  },
+  "v3_52.221_21.4429_25.0": {
+    "nachylenie_sr": 1.07,
+    "ekspozycja": "N",
+    "zrodlo": "GUGiK NMT (siatka 1 m, obliczenia metodą Horna)",
+    "ostrzezenie": null
+  },
+  "v3_50.4282_23.0971_25.0": {
+    "nachylenie_sr": 1.43,
+    "ekspozycja": "NW",
+    "zrodlo": "GUGiK NMT (siatka 1 m, obliczenia metodą Horna)",
+    "ostrzezenie": null
+  },
+  "v3_52.091_19.735_25.0": {
+    "nachylenie_sr": 0.37,
+    "ekspozycja": "Płaski",
+    "zrodlo": "GUGiK NMT (siatka 1 m, obliczenia metodą Horna)",
+    "ostrzezenie": null
+  },
+  "v3_53.2923_21.6731_25.0": {
+    "nachylenie_sr": 0.46,
+    "ekspozycja": "Płaski",
+    "zrodlo": "GUGiK NMT (siatka 1 m, obliczenia metodą Horna)",
+    "ostrzezenie": null
+  },
+  "v3_51.2747_16.5874_25.0": {
+    "nachylenie_sr": 2.94,
+    "ekspozycja": "NW",
+    "zrodlo": "GUGiK NMT (siatka 1 m, obliczenia metodą Horna)",
+    "ostrzezenie": null
+  },
+  "v3_53.8253_21.9953_25.0": {
+    "nachylenie_sr": 0.0,
+    "ekspozycja": "Płaski",
+    "zrodlo": "GUGiK NMT (siatka 1 m, obliczenia metodą Horna)",
+    "ostrzezenie": null
+  },
+  "v3_53.4584_15.3356_25.0": {
+    "nachylenie_sr": 0.08,
+    "ekspozycja": "Płaski",
+    "zrodlo": "GUGiK NMT (siatka 1 m, obliczenia metodą Horna)",
+    "ostrzezenie": null
+  },
+  "v3_50.0709_22.7169_25.0": {
+    "nachylenie_sr": 0.52,
+    "ekspozycja": "W",
+    "zrodlo": "GUGiK NMT (siatka 1 m, obliczenia metodą Horna)",
+    "ostrzezenie": null
+  },
+  "v3_52.6102_18.2013_25.0": {
+    "nachylenie_sr": 1.64,
+    "ekspozycja": "NE",
+    "zrodlo": "GUGiK NMT (siatka 1 m, obliczenia metodą Horna)",
+    "ostrzezenie": null
+  },
+  "v3_52.2652_15.5678_25.0": {
+    "nachylenie_sr": 1.62,
+    "ekspozycja": "SE",
+    "zrodlo": "GUGiK NMT (siatka 1 m, obliczenia metodą Horna)",
+    "ostrzezenie": null
+  },
+  "v3_53.8525_19.8186_25.0": {
+    "nachylenie_sr": 1.55,
+    "ekspozycja": "SE",
+    "zrodlo": "GUGiK NMT (siatka 1 m, obliczenia metodą Horna)",
+    "ostrzezenie": null
   }
 }

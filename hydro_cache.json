@@ -64,5 +64,85 @@
     "odl_od_wody_m": 565.7,
     "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki)",
     "ostrzezenie": null
+  },
+  "v2_52.2227_20.7621_2000": {
+    "odl_od_wody_m": 61.2,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki)",
+    "ostrzezenie": null
+  },
+  "v2_53.5346_22.3692_2000": {
+    "odl_od_wody_m": 488.3,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki)",
+    "ostrzezenie": null
+  },
+  "v2_50.7124_17.6734_2000": {
+    "odl_od_wody_m": 226.8,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki)",
+    "ostrzezenie": null
+  },
+  "v2_53.8937_22.114_2000": {
+    "odl_od_wody_m": 368.3,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki)",
+    "ostrzezenie": null
+  },
+  "v2_52.221_21.4429_2000": {
+    "odl_od_wody_m": 53.1,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki)",
+    "ostrzezenie": null
+  },
+  "v3_50.4282_23.09709_g282755": {
+    "odl_od_wody_m": 1102.1,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki; odległość od granicy działki)",
+    "ostrzezenie": null
+  },
+  "v3_52.09099_19.73501_g9267": {
+    "odl_od_wody_m": 0.0,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki; odległość od granicy działki)",
+    "ostrzezenie": null
+  },
+  "v4_52.09099_19.73501_g9267": {
+    "odl_od_wody_m": 0.0,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki; odległość od granicy działki; najbliżej: rów (OSM way 104113349) – przecina działkę lub biegnie wzdłuż jej granicy)",
+    "ostrzezenie": null
+  },
+  "v4_53.29229_21.67313_g26137": {
+    "odl_od_wody_m": 387.7,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki; odległość od granicy działki; najbliżej: zbiornik wodny (OSM way 483067333) – 388 m od granicy działki)",
+    "ostrzezenie": null
+  },
+  "v4_51.27466_16.58739_g108222": {
+    "odl_od_wody_m": 636.7,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki; odległość od granicy działki; najbliżej: rów (OSM way 924909599) – 637 m od granicy działki)",
+    "ostrzezenie": null
+  },
+  "v4_53.82527_21.99526_g328268": {
+    "odl_od_wody_m": 0.0,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki; odległość od granicy działki; najbliżej: rzeka „Orzysza” (OSM way 243899425) – przecina działkę lub biegnie wzdłuż jej granicy)",
+    "ostrzezenie": null
+  },
+  "v4_53.45842_15.33562_g16267": {
+    "odl_od_wody_m": 129.3,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki; odległość od granicy działki; najbliżej: strumień (OSM way 1004749344) – 129 m od granicy działki)",
+    "ostrzezenie": null
+  },
+  "v4_50.07092_22.71689_g3649": {
+    "odl_od_wody_m": 434.0,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki; odległość od granicy działki; najbliżej: zbiornik wodny (OSM way 986203585) – 434 m od granicy działki)",
+    "ostrzezenie": null
+  },
+  "v4_52.61022_18.20129_g82360": {
+    "odl_od_wody_m": 43.7,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki; odległość od granicy działki; najbliżej: rów odwadniający (OSM way 1229204471) – 44 m od granicy działki)",
+    "ostrzezenie": null
+  },
+  "v4_52.26519_15.56782_g1500": {
+    "odl_od_wody_m": 247.5,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki; odległość od granicy działki; najbliżej: zbiornik wodny (OSM way 237495099) – 248 m od granicy działki)",
+    "ostrzezenie": null
+  },
+  "v4_53.85247_19.8186_g225128": {
+    "odl_od_wody_m": 13.4,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki; odległość od granicy działki; najbliżej: zbiornik wodny „Jezioro Czarne” (OSM way 309769266) – 13 m od granicy działki)",
+    "ostrzezenie": null
   }
 }

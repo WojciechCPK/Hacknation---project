@@ -44,7 +44,7 @@ def test_zrodla_ze_slownika_sa_czytelne():
     analiza = AnalizaDzialki(teryt="1", uprawa="Bobik", data_analizy=date(2024, 7, 10),
                              zrodla_danych={"meteo_biezace": "Open-Meteo"})
     wejscie = WaterDecisionEngine.from_analiza_dzialki(analiza)
-    assert "meteo biezace: Open-Meteo" in wejscie.extractor_sources
+    assert "Pogoda – ostatnie 60 dni: Open-Meteo" in wejscie.extractor_sources
 
 
 if __name__ == "__main__":

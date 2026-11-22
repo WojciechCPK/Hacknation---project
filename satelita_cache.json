@@ -104,5 +104,89 @@
     "data_sceny": "2026-11-09",
     "zrodlo": "Sentinel-2 Earth Search (sentinel-2-c1-l2a, scena z 2026-11-09, chmury 1.7%)",
     "ostrzezenie": null
+  },
+  "v2_53.8937_22.114_2026-11-09": {
+    "ndvi": 0.29,
+    "ndwi_ndmi": -0.088,
+    "data_sceny": "2026-11-06",
+    "zrodlo": "Sentinel-2 Earth Search (sentinel-2-c1-l2a, scena z 2026-11-06, chmury 3.8%)",
+    "ostrzezenie": null
+  },
+  "v2_52.221_21.4429_2026-11-12": {
+    "ndvi": 0.635,
+    "ndwi_ndmi": 0.232,
+    "data_sceny": "2026-11-09",
+    "zrodlo": "Sentinel-2 Earth Search (sentinel-2-c1-l2a, scena z 2026-11-09, chmury 0.0%)",
+    "ostrzezenie": null
+  },
+  "v2_50.4282_23.0971_2026-11-03": {
+    "ndvi": 0.814,
+    "ndwi_ndmi": 0.514,
+    "data_sceny": "2026-10-27",
+    "zrodlo": "Sentinel-2 Earth Search (sentinel-2-c1-l2a, scena z 2026-10-27, chmury 27.5%)",
+    "ostrzezenie": null
+  },
+  "v2_50.4282_23.0971_2026-11-01": {
+    "ndvi": 0.814,
+    "ndwi_ndmi": 0.514,
+    "data_sceny": "2026-10-27",
+    "zrodlo": "Sentinel-2 Earth Search (sentinel-2-c1-l2a, scena z 2026-10-27, chmury 27.5%)",
+    "ostrzezenie": null
+  },
+  "v2_52.091_19.735_2026-10-27": {
+    "ndvi": 0.78,
+    "ndwi_ndmi": 0.202,
+    "data_sceny": "2026-10-23",
+    "zrodlo": "Sentinel-2 Earth Search (sentinel-2-c1-l2a, scena z 2026-10-23, chmury 0.0%)",
+    "ostrzezenie": null
+  },
+  "v2_53.2923_21.6731_2026-10-26": {
+    "ndvi": 0.848,
+    "ndwi_ndmi": 0.297,
+    "data_sceny": "2026-10-17",
+    "zrodlo": "Sentinel-2 Earth Search (sentinel-2-c1-l2a, scena z 2026-10-17, chmury 23.3%)",
+    "ostrzezenie": null
+  },
+  "v2_53.8253_21.9953_2026-10-30": {
+    "ndvi": 0.826,
+    "ndwi_ndmi": 0.272,
+    "data_sceny": "2026-10-27",
+    "zrodlo": "Sentinel-2 Earth Search (sentinel-2-c1-l2a, scena z 2026-10-27, chmury 16.0%)",
+    "ostrzezenie": null
+  },
+  "v2_53.4584_15.3356_2026-10-26": {
+    "ndvi": 0.586,
+    "ndwi_ndmi": 0.128,
+    "data_sceny": "2026-10-26",
+    "zrodlo": "Sentinel-2 Earth Search (sentinel-2-c1-l2a, scena z 2026-10-26, chmury 21.5%)",
+    "ostrzezenie": null
+  },
+  "v2_50.0709_22.7169_2026-10-28": {
+    "ndvi": 0.1,
+    "ndwi_ndmi": 0.006,
+    "data_sceny": "2026-10-27",
+    "zrodlo": "Sentinel-2 Earth Search (sentinel-2-c1-l2a, scena z 2026-10-27, chmury 27.5%)",
+    "ostrzezenie": null
+  },
+  "v2_52.6102_18.2013_2026-07-30": {
+    "ndvi": 0.816,
+    "ndwi_ndmi": 0.334,
+    "data_sceny": "2026-07-30",
+    "zrodlo": "Sentinel-2 Earth Search (sentinel-2-c1-l2a, scena z 2026-07-30, chmury 1.2%)",
+    "ostrzezenie": null
+  },
+  "v2_52.2652_15.5678_2026-08-10": {
+    "ndvi": 0.164,
+    "ndwi_ndmi": -0.019,
+    "data_sceny": "2026-08-10",
+    "zrodlo": "Sentinel-2 Earth Search (sentinel-2-c1-l2a, scena z 2026-08-10, chmury 20.5%)",
+    "ostrzezenie": null
+  },
+  "v2_53.8525_19.8186_2026-10-03": {
+    "ndvi": 0.87,
+    "ndwi_ndmi": 0.438,
+    "data_sceny": "2026-09-28",
+    "zrodlo": "Sentinel-2 Earth Search (sentinel-2-c1-l2a, scena z 2026-09-28, chmury 1.4%)",
+    "ostrzezenie": null
   }
 }
