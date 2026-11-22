@@ -52,5 +52,29 @@
     "ekspozycja": "N",
     "zrodlo": "OpenTopoData EU-DEM v1.1 (25 m — zapasowe)",
     "ostrzezenie": "NMT GUGiK chwilowo niedostępne — nachylenie wyliczono z europejskiego modelu EU-DEM (rozdzielczość 25 m)."
+  },
+  "v3_52.2969_21.4362_25.0": {
+    "nachylenie_sr": 0.91,
+    "ekspozycja": "NW",
+    "zrodlo": "OpenTopoData EU-DEM v1.1 (25 m — zapasowe)",
+    "ostrzezenie": "NMT GUGiK chwilowo niedostępne — nachylenie wyliczono z europejskiego modelu EU-DEM (rozdzielczość 25 m)."
+  },
+  "v3_53.9365_17.8795_25.0": {
+    "nachylenie_sr": 1.27,
+    "ekspozycja": "W",
+    "zrodlo": "GUGiK NMT (siatka 1 m, obliczenia metodą Horna)",
+    "ostrzezenie": null
+  },
+  "v3_53.5931_17.1496_25.0": {
+    "nachylenie_sr": 1.96,
+    "ekspozycja": "S",
+    "zrodlo": "OpenTopoData EU-DEM v1.1 (25 m — zapasowe)",
+    "ostrzezenie": "NMT GUGiK chwilowo niedostępne — nachylenie wyliczono z europejskiego modelu EU-DEM (rozdzielczość 25 m)."
+  },
+  "v3_53.7461_21.816_25.0": {
+    "nachylenie_sr": 1.79,
+    "ekspozycja": "NE",
+    "zrodlo": "GUGiK NMT (siatka 1 m, obliczenia metodą Horna)",
+    "ostrzezenie": null
   }
 }

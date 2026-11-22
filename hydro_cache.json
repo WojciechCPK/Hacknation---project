@@ -44,5 +44,25 @@
     "odl_od_wody_m": null,
     "zrodlo": "OpenStreetMap Map API v0.6",
     "ostrzezenie": "Brak zinwentaryzowanych cieków, rowów lub zbiorników wodnych w promieniu 1500 m."
+  },
+  "v2_52.2969_21.4362_2000": {
+    "odl_od_wody_m": 33.1,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki)",
+    "ostrzezenie": null
+  },
+  "v2_53.9365_17.8795_2000": {
+    "odl_od_wody_m": 133.9,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki)",
+    "ostrzezenie": null
+  },
+  "v2_53.5931_17.1496_2000": {
+    "odl_od_wody_m": 515.6,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki)",
+    "ostrzezenie": null
+  },
+  "v2_53.7461_21.816_2000": {
+    "odl_od_wody_m": 565.7,
+    "zrodlo": "OpenStreetMap Map API v0.6 (cieki, rowy melioracyjne, zbiorniki)",
+    "ostrzezenie": null
   }
 }
