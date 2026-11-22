@@ -86,9 +86,9 @@
         @media print { .param-form, .back-link { display: none !important; } }
     </style>
     <!-- czcionka z naszego serwera (bez Google Fonts): mniej połączeń, tekst od razu widoczny -->
-    <link rel="preload" href="/czcionki/atkinson-hyperlegible-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="preload" href="/czcionki/atkinson-hyperlegible-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="/czcionki/czcionki.css">
+    <link rel="preload" href="czcionki/atkinson-hyperlegible-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="czcionki/atkinson-hyperlegible-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="czcionki/czcionki.css">
     <style id="motyw">
         /* ===== Motyw „Pole i woda” – wspólny dla wszystkich stron ===== */
         :root {
@@ -329,10 +329,10 @@
     <nav>
         <div>
             <div class="nav-brand">
-                <a href="/"><img src="grafika/wodopoj-logo.png" alt="Wodopój – strona główna" width="549" height="124"></a>
+                <a href="index.html"><img src="grafika/wodopoj-logo.png" alt="Wodopój – strona główna" width="549" height="124"></a>
                 <p>Wodopój – źródło trafnych decyzji!</p>
             </div>
-            <a href="/" class="back-link">← Wróć do listy działek</a>
+            <a href="index.html" class="back-link">← Wróć do listy działek</a>
             <h3>Spis treści</h3>
             <ul>
                 <li><a href="#ocena-wilgotnosci">1. Ocena wilgotności i podatności</a></li>
@@ -600,7 +600,7 @@
         }
 
         function pokazBlad(tekst) {
-            main.innerHTML = `<div class="state-box error"><strong>Nie udało się wygenerować raportu.</strong><p>${esc(tekst)}</p><a href="/">← Wróć do listy</a></div>`;
+            main.innerHTML = `<div class="state-box error"><strong>Nie udało się wygenerować raportu.</strong><p>${esc(tekst)}</p><a href="index.html">← Wróć do listy</a></div>`;
         }
 
         /** Czyta strumień Server-Sent Events i woła onZdarzenie dla każdego bloku "data: {...}". */
