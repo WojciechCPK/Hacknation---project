@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="pl">
 <head>
+    <script src="config.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="referrer" content="no-referrer-when-downgrade">
@@ -1173,7 +1174,7 @@
 
             async function fetchParcelFromULDK(lat, lng) {
                 // przez nasz serwer (/api/uldk/punkt), a nie prosto do GUGiK - przeglądarka bywa blokowana
-                const url = `/api/uldk/punkt?lat=${lat}&lon=${lng}`;
+                const url = `${window.API_BASE}/api/uldk/punkt?lat=${lat}&lon=${lng}`;
 
                 const res = await fetch(url, { cache: "no-store" });
                 if (!res.ok) {

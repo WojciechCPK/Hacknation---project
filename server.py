@@ -273,3 +273,20 @@ def analiza(uprawa: str, teryt: str | None = None, lat: float | None = None, lon
             "czas_analizy_s": round(time.monotonic() - start, 1),
         },
     )
+
+
+
+
+
+
+### APLIKACJA MOBILNA 
+from fastapi.middleware.cors import CORSMiddleware
+
+app = FastAPI(title="Asystent wody na działce")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)

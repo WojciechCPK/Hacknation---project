@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="pl">
 <head>
+    <script src="config.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Raport wodny działki</title>
@@ -422,7 +423,8 @@
             if (params.get("data")) q.set("data", params.get("data"));
             if (params.get("nawadnianie") === "true") q.set("nawadnianie", "true");
             try {
-                const res = await fetch("/api/analiza?" + q, { cache: "no-store" });
+                // W funkcji load() było: const res = await fetch("/api/analiza?" + q, { cache: "no-store" });
+                const res = await fetch(`${window.API_BASE}/api/analiza?` + q, { cache: "no-store" });
                 const body = await res.json().catch(() => ({}));
                 if (!res.ok) throw new Error(body.detail || `Błąd serwera (${res.status})`);
                 render(body);
