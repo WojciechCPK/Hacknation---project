@@ -1,0 +1,737 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- adres serwera API: na stronie www pusty (ten sam serwer), w aplikacji mobilnej ustawiany przez mobile/package.json -->
+    <script src="config.js"></script>
+    <link rel="icon" type="image/png" href="grafika/wodopoj-ikona.png">
+    <link rel="apple-touch-icon" href="grafika/wodopoj-ikona-180.png">
+    <title>Twoja działka – Wodopój</title>
+
+    <style>
+        body { font-family: system-ui, sans-serif; max-width: 500px; margin: 2rem auto; padding: 0 1rem; }
+        form { display: flex; flex-direction: column; gap: 0.75rem; margin-bottom: 2rem; }
+        label { display: flex; flex-direction: column; font-weight: 600; font-size: 0.9rem; }
+        input { padding: 0.5rem; margin-top: 0.25rem; border: 1px solid #ccc; border-radius: 4px; font-size: 1rem; }
+        .hint { font-size: 0.8rem; color: #64748b; margin-top: 0.25rem; font-weight: 400; line-height: 1.4; }
+        .error { color: #dc2626; font-size: 0.85rem; margin: 0; min-height: 1.2em; }
+        button, .map-btn { padding: 0.6rem; border: none; border-radius: 4px; cursor: pointer; font-size: 1rem; text-align: center; text-decoration: none; display: block; }
+        button { background: #2563eb; color: white; }
+        button:hover:not(:disabled) { background: #1d4ed8; }
+        button:disabled { background: #94a3b8; color: white; cursor: not-allowed; }
+        .map-btn { background: #0f766e; color: white; }
+        .map-btn:hover { background: #115e59; }
+        .header-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem; }
+        .header-row h2 { margin: 0; }
+        .header-actions { display: flex; gap: 0.5rem; }
+        .secondary, .export-btn { padding: 0.35rem 0.7rem; font-size: 0.85rem; }
+        .secondary { background: #e2e8f0; color: #334155; }
+        .secondary:hover:not(:disabled) { background: #cbd5e1; }
+        .export-btn { background: #16a34a; color: white; }
+        .export-btn:hover:not(:disabled) { background: #15803d; }
+        .id-format { margin-top: 0.4rem; padding: 0.6rem 0.75rem; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; font-weight: 400; font-size: 0.8rem; color: #475569; line-height: 1.45; }
+        .id-rules { margin: 0.3rem 0; padding-left: 1.1rem; }
+        .id-rules li { margin: 0.1rem 0; }
+        .id-format-title { font-weight: 600; color: #334155; margin-bottom: 0.3rem; }
+        .id-format-wzor { font-family: ui-monospace, monospace; font-size: 1.05rem; font-weight: 700; margin-bottom: 0.3rem; }
+        .id-format-wzor .sep { color: #94a3b8; }
+        .id-format ul { list-style: none; padding: 0; margin: 0 0 0.4rem 0; }
+        .id-format li { display: flex; align-items: baseline; gap: 0.4rem; }
+        .id-format .dot { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 2px; flex-shrink: 0; }
+        .seg-gm { color: #1d4ed8; } .dot.seg-gm { background: #1d4ed8; }
+        .seg-typ { color: #b45309; } .dot.seg-typ { background: #b45309; }
+        .seg-obr { color: #0f766e; } .dot.seg-obr { background: #0f766e; }
+        .seg-nr { color: #be123c; } .dot.seg-nr { background: #be123c; }
+        .id-format-tip { color: #64748b; }
+        .card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 0.75rem 1rem; margin-bottom: 0.75rem; }
+        .card .crop-line { margin-top: 0.25rem; color: #0f766e; font-weight: 500; }
+        .card .date-line { margin-top: 0.2rem; color: #475569; font-size: 0.9rem; }
+        .analyze-link { display: inline-block; margin-top: 0.5rem; padding: 0.35rem 0.8rem; background: #2563eb; color: #fff; border-radius: 4px; text-decoration: none; font-size: 0.85rem; font-weight: 600; }
+        .analyze-link:hover { background: #1d4ed8; }
+        .card code { display: block; margin-top: 0.5rem; font-size: 0.8rem; color: #475569; word-break: break-all; }
+    </style>
+    <!-- czcionka z naszego serwera (bez Google Fonts): mniej połączeń, tekst od razu widoczny -->
+    <link rel="preload" href="/czcionki/atkinson-hyperlegible-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/czcionki/atkinson-hyperlegible-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/czcionki/czcionki.css">
+    <style id="motyw">
+        /* ===== Motyw „Pole i woda” – wspólny dla wszystkich stron ===== */
+        :root {
+            --run: #2E6B3A;          /* zieleń łanu – przyciski, nagłówki */
+            --run-ciemna: #1F4D29;
+            --tekst: #1E2A1C;        /* ciemna ziemia – tekst */
+            --laka: #EDF3E6;         /* jasna łąka – tła pól */
+            --tlo: #F6F8F3;          /* tło strony */
+            --linia: #D5DFCB;        /* obramowania */
+            --woda: #1C6DA8;         /* woda – akcent, fokus, linki */
+            --klos: #C98E0A;         /* kłos – daty, ostrzeżenia */
+            --rdza: #B3261E;         /* błędy, usuwanie */
+            --szary: #5B6757;
+        }
+        html { -webkit-text-size-adjust: 100%; }
+        body {
+            font-family: "Atkinson Hyperlegible", system-ui, sans-serif !important;
+            background: var(--tlo) !important;
+            color: var(--tekst) !important;
+            font-size: 17px;
+            line-height: 1.5;
+        }
+        /* Nagłówek: logo Wodopój na bieli (na zieleni ginie), pod nim pasek bruzd pola i linia wody */
+        .masthead { background: #fff; color: var(--tekst); }
+        .masthead::after {
+            content: ""; display: block; height: 12px;
+            background-color: var(--run);
+            background-image: repeating-linear-gradient(115deg,
+                rgba(255,255,255,0.10) 0 14px, rgba(255,255,255,0) 14px 34px);
+            border-bottom: 5px solid var(--woda);
+        }
+        .masthead-inner {
+            max-width: 920px; margin: 0 auto; padding: 14px 20px;
+            display: flex; align-items: center; flex-wrap: wrap; gap: 10px 28px;
+        }
+        .masthead-logo { display: block; line-height: 0; flex-shrink: 0; }
+        .masthead-logo img { height: 52px; width: auto; }
+        .masthead-name { margin: 0; font-size: 1.3rem; font-weight: 700; line-height: 1.25; color: var(--run-ciemna); }
+        .masthead-sub { margin: 2px 0 0; font-size: 1rem; color: var(--szary); max-width: 60ch; }
+        @media (max-width: 560px) {
+            .masthead-logo img { height: 40px; }
+            .masthead-name { font-size: 1.15rem; }
+        }
+
+        h1, h2, h3 { color: var(--tekst); }
+        h1 { font-size: 1.6rem; line-height: 1.2; }
+
+        /* Pola formularzy – duże, czytelne, wygodne na telefonie */
+        input[type=text], input[type=date], input:not([type]), select {
+            min-height: 48px;
+            font-size: 1.05rem !important;
+            font-family: inherit;
+            color: var(--tekst);
+            background: #fff;
+            border: 2px solid var(--linia) !important;
+            border-radius: 10px !important;
+            padding: 0.55rem 0.75rem !important;
+        }
+        input:focus, select:focus, button:focus-visible, a:focus-visible {
+            outline: 3px solid var(--woda) !important;
+            outline-offset: 2px;
+            border-color: var(--woda) !important;
+        }
+        input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--run); }
+
+        /* Przyciski */
+        button, .map-btn, .analyze-link, .print-btn {
+            font-family: inherit !important;
+            font-weight: 700 !important;
+            border-radius: 10px !important;
+            min-height: 44px;
+            transition: background-color 0.15s ease;
+        }
+        button { background: var(--run) !important; color: #fff !important; border: none; }
+        button:hover:not(:disabled) { background: var(--run-ciemna) !important; }
+        button:disabled { background: #A9B5A3 !important; color: #fff !important; }
+        button.secondary, .secondary {
+            background: #fff !important; color: var(--run) !important;
+            border: 2px solid var(--run) !important;
+        }
+        button.secondary:hover:not(:disabled) { background: var(--laka) !important; }
+        button.danger, #saved-list button.danger, #clear-btn {
+            background: #fff !important; color: var(--rdza) !important;
+            border: 2px solid #E6B8B4 !important;
+        }
+        button.danger:hover:not(:disabled), #clear-btn:hover:not(:disabled) { background: #FBEDEC !important; }
+        .analyze-link {
+            display: inline-flex !important; align-items: center; justify-content: center;
+            background: var(--woda) !important; color: #fff !important; text-decoration: none;
+            padding: 0.5rem 1rem !important; font-size: 0.95rem !important;
+        }
+        .analyze-link:hover { background: #155787 !important; }
+
+        .hint, .meta-info { color: var(--szary) !important; }
+        .error, .blad { color: var(--rdza) !important; font-weight: 700; }
+
+        @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+        @media print { .masthead { display: none !important; } }
+
+        body { max-width: none !important; margin: 0 !important; padding: 0 0 3rem !important; }
+        .strona { max-width: 580px; margin: 0 auto; padding: 0 1rem; }
+        .strona > h1 { margin: 1.5rem 0 0.25rem; }
+        .wstep { margin: 0 0 1rem; color: var(--szary); }
+        #address-form {
+            background: #fff; border: 1px solid var(--linia); border-radius: 16px;
+            padding: 1.25rem; gap: 1rem;
+        }
+        #address-form label { font-weight: 700; font-size: 1.05rem; gap: 0.35rem; }
+        .id-format { background: var(--laka); border: none; border-radius: 10px; font-size: 0.92rem; color: var(--tekst); }
+        .id-rules { margin: 0.4rem 0; }
+        .id-rules { list-style: disc !important; padding-left: 1.2rem !important; }
+        .id-rules li { display: list-item !important; margin: 0.15rem 0; }
+        .hint { font-size: 0.9rem !important; }
+        #submit-btn { min-height: 52px; font-size: 1.1rem; }
+        .map-btn {
+            background: #fff !important; color: var(--run) !important; border: 2px solid var(--run);
+            padding: 0.7rem !important; font-size: 1.05rem;
+            display: flex !important; align-items: center; justify-content: center;
+        }
+        .map-btn:hover { background: var(--laka) !important; }
+        .header-row { margin-top: 2rem; }
+        .header-row h2 { font-size: 1.3rem; }
+        .card {
+            background: #fff !important; border: 1px solid var(--linia) !important;
+            border-left: 6px solid var(--run) !important; border-radius: 12px !important;
+            padding: 0.9rem 1rem !important;
+        }
+        .card strong { font-size: 1.1rem; }
+        .card .crop-line { color: var(--run) !important; font-weight: 700; }
+        .card .date-line { color: #8A6408 !important; }
+        .card code { font-family: inherit !important; color: var(--szary) !important; }
+        #address-list > p { color: var(--szary); }
+    </style>
+</head>
+<body>
+    <header class="masthead">
+        <div class="masthead-inner">
+            <a class="masthead-logo" href="/"><img src="grafika/wodopoj-logo.png" alt="Wodopój – strona główna" width="549" height="124"></a>
+            <div>
+                <p class="masthead-name">Wodopój – źródło trafnych decyzji!</p>
+                <p class="masthead-sub">Sprawdź, czy Twojej uprawie grozi susza i jak zatrzymać wodę na polu.</p>
+            </div>
+        </div>
+    </header>
+    <main class="strona">
+    <h1>Twoja działka</h1>
+    <p class="wstep">Wpisz numer działki, uprawę i datę, a potem kliknij „Analizuj” przy zapisanej działce.</p>
+    <form id="address-form" novalidate>
+        <label>
+            Identyfikator ewidencyjny działki
+            <input
+                id="idx"
+                type="text"
+                autocomplete="off"
+                placeholder="np. 143404_1.0052.208 albo 141201_1.0001.123/4"
+                required
+            >
+            <div class="id-format">
+                Wpisz same cyfry, np. <em>14340410052208</em> – znaki _ i . dodadzą się same:
+                <strong>143404_1.0052.208</strong>
+                <ul class="id-rules">
+                    <li>numer zaczyna się od <strong>02, 04, 06 … do 32</strong> (to województwo),</li>
+                    <li>po znaku <strong>_</strong> jest jedna cyfra: <strong>1, 2, 3, 4, 5, 8 lub 9</strong>,</li>
+                    <li>na końcu jest numer działki, np. <strong>208</strong> albo <strong>97/44</strong> (ukośnik wpisz sam).</li>
+                </ul>
+                Nie znasz numeru? Wybierz działkę z mapy.
+            </div>
+        </label>
+
+        <label>
+            Plon (rodzaj uprawy)
+            <input
+                id="plon"
+                type="text"
+                list="kr-crops"
+                autocomplete="off"
+                placeholder="np. Pszenica zwyczajna ozima, Rzepak ozimy, Ziemniak..."
+                required
+            >
+            <datalist id="kr-crops"></datalist>
+            <span class="hint">
+                Wybierz lub wpisz gatunek z Krajowego Rejestru roślin uprawnych (COBORU): rośliny rolnicze, warzywne lub sadownicze.
+            </span>
+        </label>
+
+        <label>
+            Data
+            <input
+                id="data"
+                type="date"
+                required
+            >
+            <span class="hint">
+                Wybierz lub wpisz datę (format DD-MM-RRRR).
+            </span>
+        </label>
+
+        <p id="error-msg" class="error" role="alert"></p>
+        <button type="submit" id="submit-btn">Zapisz adres</button>
+        <a href="indexadv.html" class="map-btn">Wybierz działkę z mapy</a>
+    </form>
+
+    <div class="header-row">
+        <h2>Zapisane adresy (<span id="count">0</span>)</h2>
+        <div class="header-actions">
+            <button type="button" id="clear-btn" class="secondary" disabled>Wyczyść wszystko</button>
+        </div>
+    </div>
+    <div id="address-list">
+        <p>Brak zapisanych adresów.</p>
+    </div>
+
+    </main>
+
+    <script>
+        (() => {
+            // Logika formularza w czystym JS (wcześniej PyScript: kilkanaście MB Pythona ładowanego w przeglądarce).
+            const API = window.API_BASE || ""; // config.js: pusty na stronie www, adres serwera w aplikacji mobilnej
+            const STORAGE_KEY = "dzialki_sesja"; // sessionStorage: wspólne z indexadv.html, tylko dla tej karty przeglądarki
+            const SEPARATORS = new Set(["_", ".", " "]);
+
+            // Format identyfikatora działki ewidencyjnej wg rozporządzenia ws. EGiB:
+            // WWPPGG_R.XXXX.NDZ lub WWPPGG_R.XXXX.AR_NR.NDZ
+            const PARCEL_ID_PATTERN =
+                /^(?:0[2468]|[12][02468]|3[02])\d{4}_[1-589]\.\d{4}\.(?:AR_[A-Za-z0-9-]+\.)?[1-9]\d*(?:\/[1-9]\d*)?$/;
+
+            // Gatunki roślin uprawnych z Krajowego Rejestru (COBORU): rośliny rolnicze, warzywne i sadownicze
+            const KR_CROPS = [
+                "Gryka zwyczajna",
+                "Jęczmień jary",
+                "Jęczmień ozimy",
+                "Kukurydza",
+                "Owies nagi",
+                "Owies zwyczajny",
+                "Proso zwyczajne",
+                "Pszenica orkisz",
+                "Pszenica twarda",
+                "Pszenica zwyczajna jara",
+                "Pszenica zwyczajna ozima",
+                "Pszenżyto jare",
+                "Pszenżyto ozime",
+                "Sorgo",
+                "Żyto jare",
+                "Żyto ozime",
+                "Brukiew",
+                "Burak cukrowy",
+                "Burak pastewny",
+                "Chmiel zwyczajny",
+                "Cykoria korzeniowa",
+                "Facelia błękitna",
+                "Gorczyca biała",
+                "Gorczyca sarepska",
+                "Kapusta pastewna",
+                "Kminek zwyczajny",
+                "Konopie siewne",
+                "Len zwyczajny",
+                "Lnianka siewna",
+                "Mak lekarski",
+                "Marchew pastewna",
+                "Rzepa ścierniskowa",
+                "Rzepak jary",
+                "Rzepak ozimy",
+                "Rzepik jary",
+                "Rzepik ozimy",
+                "Rzodkiew oleista",
+                "Słonecznik zwyczajny",
+                "Soja",
+                "Tytoń szlachetny",
+                "Ziemniak",
+                "Bobik",
+                "Esparceta siewna",
+                "Festulolium",
+                "Groch siewny",
+                "Komonica zwyczajna",
+                "Koniczyna biała",
+                "Koniczyna białoróżowa",
+                "Koniczyna czerwona",
+                "Koniczyna krwistoczerwona",
+                "Koniczyna perska",
+                "Kostrzewa czerwona",
+                "Kostrzewa łąkowa",
+                "Kostrzewa owcza",
+                "Kostrzewa szczeciniasta",
+                "Kostrzewa trzcinowa",
+                "Kupkówka pospolita",
+                "Lucerna chmielowa",
+                "Lucerna mieszańcowa",
+                "Lucerna siewna",
+                "Łubin biały",
+                "Łubin wąskolistny",
+                "Łubin żółty",
+                "Mietlica biaława",
+                "Mietlica pospolita",
+                "Mietlica rozłogowa",
+                "Mozga trzcinowata",
+                "Nostrzyk biały",
+                "Rajgras wyniosły",
+                "Seradela uprawna",
+                "Soczewica jadalna",
+                "Stokłosa bezostna",
+                "Stokłosa obiedkowata",
+                "Tymotka łąkowa",
+                "Wiechlina błotna",
+                "Wiechlina łąkowa",
+                "Wiechlina zwyczajna",
+                "Wyczyniec łąkowy",
+                "Wyka kosmata",
+                "Wyka siewna",
+                "Życica mieszańcowa",
+                "Życica trwała",
+                "Życica wielokwiatowa",
+                "Bakłażan (oberżyna)",
+                "Bób",
+                "Brokuł",
+                "Burak ćwikłowy",
+                "Burak liściowy",
+                "Cebula",
+                "Cebula siedmiolatka",
+                "Chrzan pospolity",
+                "Cykoria sałatowa",
+                "Czosnek pospolity",
+                "Dynia olbrzymia",
+                "Dynia zwyczajna",
+                "Fasola wielokwiatowa",
+                "Fasola zwykła",
+                "Groch siewny cukrowy",
+                "Groch siewny łuskowy",
+                "Jarmuż",
+                "Kalafior",
+                "Kalarepa",
+                "Kapusta brukselska",
+                "Kapusta głowiasta biała",
+                "Kapusta głowiasta czerwona",
+                "Kapusta pekińska",
+                "Kapusta włoska",
+                "Kawon (arbuz)",
+                "Koper ogrodowy",
+                "Kukurydza cukrowa",
+                "Marchew",
+                "Melon",
+                "Ogórek",
+                "Papryka roczna",
+                "Pasternak",
+                "Pietruszka korzeniowa",
+                "Pietruszka naciowa",
+                "Pomidor",
+                "Por",
+                "Rabarbar",
+                "Roszponka warzywna",
+                "Rzepa",
+                "Rzodkiew",
+                "Rzodkiewka",
+                "Sałata",
+                "Seler korzeniowy",
+                "Seler naciowy",
+                "Skorzonera",
+                "Szalotka",
+                "Szparag",
+                "Szpinak",
+                "Agrest",
+                "Aktinidia ostrolistna",
+                "Aronia czarnoowocowa",
+                "Borówka wysoka",
+                "Brzoskwinia",
+                "Czereśnia",
+                "Grusza",
+                "Jabłoń",
+                "Jagoda kamczacka",
+                "Jeżyna",
+                "Leszczyna",
+                "Malina",
+                "Morela",
+                "Orzech włoski",
+                "Pigwa",
+                "Pigwowiec",
+                "Porzeczka biała",
+                "Porzeczka czarna",
+                "Porzeczka czerwona",
+                "Poziomka",
+                "Śliwa",
+                "Truskawka",
+                "Winorośl",
+                "Wiśnia",
+                "Żurawina wielkoowocowa"
+            ];
+
+            // Popularne nazwy potoczne mapowane na oficjalne nazwy gatunków z rejestru
+            const KR_ALIASES = {
+                "arbuz": "Kawon (arbuz)",
+                "aronia": "Aronia czarnoowocowa",
+                "bakłażan": "Bakłażan (oberżyna)",
+                "boćwina": "Burak liściowy",
+                "borówka": "Borówka wysoka",
+                "chmiel": "Chmiel zwyczajny",
+                "chrzan": "Chrzan pospolity",
+                "cukinia": "Dynia zwyczajna",
+                "czosnek": "Czosnek pospolity",
+                "facelia": "Facelia błękitna",
+                "gryka": "Gryka zwyczajna",
+                "inkarnatka": "Koniczyna krwistoczerwona",
+                "kabaczek": "Dynia zwyczajna",
+                "kawon": "Kawon (arbuz)",
+                "kminek": "Kminek zwyczajny",
+                "koniczyna łąkowa": "Koniczyna czerwona",
+                "konopie": "Konopie siewne",
+                "koper": "Koper ogrodowy",
+                "len": "Len zwyczajny",
+                "mak": "Mak lekarski",
+                "oberżyna": "Bakłażan (oberżyna)",
+                "orkisz": "Pszenica orkisz",
+                "owies": "Owies zwyczajny",
+                "papryka": "Papryka roczna",
+                "patison": "Dynia zwyczajna",
+                "proso": "Proso zwyczajne",
+                "pszenica jara": "Pszenica zwyczajna jara",
+                "pszenica ozima": "Pszenica zwyczajna ozima",
+                "rydz": "Lnianka siewna",
+                "słonecznik": "Słonecznik zwyczajny",
+                "tytoń": "Tytoń szlachetny",
+                "wężymord": "Skorzonera",
+                "wyka ozima": "Wyka kosmata",
+                "żurawina": "Żurawina wielkoowocowa"
+            };
+
+            const KR_CROPS_LOOKUP = new Map([
+                ...KR_CROPS.map((crop) => [crop.toLowerCase(), crop]),
+                ...Object.entries(KR_ALIASES),
+            ]);
+
+            const $ = (id) => document.getElementById(id);
+            const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
+                ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#x27;" }[c]));
+            const isoLokalnie = (d) =>
+                `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+            function resolveKrCrop(raw) {
+                const cleaned = raw.trim().split(/\s+/).filter(Boolean).join(" ");
+                const canonical = KR_CROPS_LOOKUP.get(cleaned.toLowerCase());
+                if (!canonical) {
+                    throw new Error(
+                        "Podany plon nie znajduje się w Krajowym Rejestrze roślin uprawnych (COBORU). " +
+                        "Wybierz gatunek z listy podpowiedzi."
+                    );
+                }
+                return canonical;
+            }
+
+            function sanitizeNdz(value) {
+                const cleaned = value.replace(/[^0-9/]/g, "");
+                const i = cleaned.indexOf("/");
+                if (i !== -1) {
+                    const main = cleaned.slice(0, i);
+                    const sub = cleaned.slice(i + 1).replace(/\//g, "");
+                    return main ? `${main}/${sub}` : "";
+                }
+                return cleaned;
+            }
+
+            function formatParcelId(raw) {
+                const text = raw.replace(/^\s+/, "");
+                let digits = "";
+                let pos = 0;
+
+                // Pierwsze 11 cyfr ma stałą strukturę: WWPPGG (6) + R (1) + XXXX (4)
+                while (pos < text.length && digits.length < 11) {
+                    const ch = text[pos];
+                    if (ch >= "0" && ch <= "9") digits += ch;
+                    pos += 1;
+                }
+
+                if (digits.length <= 6) return digits;
+                if (digits.length === 7) return `${digits.slice(0, 6)}_${digits[6]}`;
+
+                const base = `${digits.slice(0, 6)}_${digits[6]}.${digits.slice(7, 11)}`;
+                if (digits.length < 11) return base;
+
+                const rest = text.slice(pos).replace(/^[._ ]+/, "");
+                if (!rest) return base;
+
+                const restUpper = rest.toUpperCase();
+                if (restUpper.startsWith("A")) {
+                    if (restUpper.length === 1 || !restUpper.startsWith("AR")) return `${base}.A`;
+
+                    const afterAr = rest.slice(2).replace(/^[_ ]+/, "");
+                    if (!afterAr) return `${base}.AR`;
+
+                    // Spacja lub kropka oddziela numer arkusza (NR) od numeru działki (NDZ)
+                    const sep = afterAr.match(/[.\s]+/);
+                    const parts = sep
+                        ? [afterAr.slice(0, sep.index), afterAr.slice(sep.index + sep[0].length)]
+                        : [afterAr];
+                    const sheetNr = parts[0].replace(/[^A-Za-z0-9-]/g, "").toUpperCase();
+                    if (!sheetNr) return `${base}.AR`;
+                    if (parts.length === 1) return `${base}.AR_${sheetNr}`;
+                    return `${base}.AR_${sheetNr}.${sanitizeNdz(parts[1])}`;
+                }
+
+                const ndz = sanitizeNdz(rest);
+                return ndz ? `${base}.${ndz}` : base;
+            }
+
+            function countNonSeparators(text) {
+                let n = 0;
+                for (const ch of text) if (!SEPARATORS.has(ch)) n += 1;
+                return n;
+            }
+
+            function positionAfterNonSeparators(text, count) {
+                if (count <= 0) return 0;
+                let seen = 0;
+                for (let i = 0; i < text.length; i += 1) {
+                    if (!SEPARATORS.has(text[i])) {
+                        seen += 1;
+                        if (seen === count) return i + 1;
+                    }
+                }
+                return text.length;
+            }
+
+            /** Najstarsza dozwolona data analizy: dziś minus 10 lat (29 lutego -> 28 lutego). */
+            function najwczesniejszaData() {
+                const d = new Date();
+                const rok = d.getFullYear() - 10;
+                const miesiac = d.getMonth();
+                let dzien = d.getDate();
+                if (miesiac === 1 && dzien === 29) dzien = 28;
+                return isoLokalnie(new Date(rok, miesiac, dzien));
+            }
+
+            /** Sprawdza dane z formularza; zwraca wpis listy albo rzuca Error z komunikatem. */
+            function nowyAdres(idxRaw, plonRaw, dataRaw) {
+                const idx = idxRaw.trim();
+                if (!PARCEL_ID_PATTERN.test(idx)) {
+                    throw new Error(
+                        "Niepoprawny identyfikator działki. Wymagany format to " +
+                        "WWPPGG_R.XXXX.NDZ lub WWPPGG_R.XXXX.AR_NR.NDZ " +
+                        "(np. 141201_1.0001.123/4)."
+                    );
+                }
+                const plon = resolveKrCrop(plonRaw);
+                const data = dataRaw.trim();
+                if (!data) throw new Error("Podaj datę.");
+                const [r, m, d] = data.split("-").map(Number);
+                const poprawna = /^\d{4}-\d{2}-\d{2}$/.test(data) &&
+                    isoLokalnie(new Date(r, m - 1, d)) === data;
+                if (!poprawna) throw new Error("Niepoprawny format daty. Wymagany format to RRRR-MM-DD.");
+                if (data > isoLokalnie(new Date())) throw new Error("Data nie może być z przyszłości.");
+                if (data < najwczesniejszaData()) throw new Error("Data musi mieścić się w ostatnich 10 latach.");
+                return { idx, plon, data, adres: "", lat: null, lng: null };
+            }
+
+            // Lista jako obiekty: {idx, plon, data, adres, lat, lng} - ten sam format co na stronie z mapą.
+            // sessionStorage: dane widzi tylko bieżąca karta przeglądarki i znikają po jej zamknięciu.
+            let savedAddresses = [];
+
+            function setError(text) {
+                $("error-msg").textContent = text;
+            }
+
+            function loadFromSession() {
+                try {
+                    const raw = sessionStorage.getItem(STORAGE_KEY);
+                    const data = raw ? JSON.parse(raw) : [];
+                    savedAddresses = Array.isArray(data)
+                        ? data.filter((d) => d && typeof d === "object" && !Array.isArray(d))
+                        : [];
+                } catch (_) {
+                    savedAddresses = [];
+                }
+                renderAddresses();
+            }
+
+            function saveToSession() {
+                try {
+                    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(savedAddresses));
+                } catch (_) {
+                    setError("Nie udało się zapisać listy w przeglądarce.");
+                }
+            }
+
+            /** Parametry linku do raportu: działka, uprawa i (jeśli jest) data analizy. */
+            function linkParams(addr) {
+                const params = new URLSearchParams({ teryt: addr.idx || "", uprawa: addr.plon || "" });
+                if (addr.data) params.set("data", addr.data);
+                return params;
+            }
+
+            /** Serwer zaczyna w tle pobierać dane działki, zanim rolnik kliknie „Analizuj”. */
+            function przygotujWTle(addr) {
+                if (!addr.idx) return;
+                const q = new URLSearchParams({ teryt: addr.idx });
+                if (addr.data) q.set("data", addr.data);
+                fetch(`${API}/api/przygotuj?` + q, { keepalive: true }).catch(() => {});
+            }
+
+            function renderAddresses() {
+                const hasItems = savedAddresses.length > 0;
+                $("count").textContent = String(savedAddresses.length);
+                $("clear-btn").disabled = !hasItems;
+                const listEl = $("address-list");
+
+                if (!hasItems) {
+                    listEl.innerHTML = "<p>Brak zapisanych adresów.</p>";
+                    return;
+                }
+
+                listEl.innerHTML = savedAddresses.map((addr) =>
+                    '<div class="card">' +
+                    `<strong>${esc(addr.idx)}</strong>` +
+                    `<div class="crop-line">Plon: ${esc(addr.plon)}</div>` +
+                    (addr.data ? `<div class="date-line">Data: ${esc(addr.data)}</div>` : "") +
+                    (addr.adres ? `<code>${esc(addr.adres)}</code>` : "") +
+                    `<a class="analyze-link" href="wykresy.html?${esc(linkParams(addr).toString())}">Analizuj →</a>` +
+                    "</div>"
+                ).join("");
+            }
+
+            const idxInput = $("idx");
+            const plonInput = $("plon");
+            const dataInput = $("data");
+            const form = $("address-form");
+
+            idxInput.addEventListener("input", () => {
+                setError("");
+                const raw = idxInput.value;
+                const formatted = formatParcelId(raw);
+                if (formatted !== raw) {
+                    const cursor = idxInput.selectionStart;
+                    idxInput.value = formatted;
+                    if (cursor !== null) {
+                        const newPos = cursor >= raw.length
+                            ? formatted.length
+                            : positionAfterNonSeparators(formatted, countNonSeparators(raw.slice(0, cursor)));
+                        idxInput.setSelectionRange(newPos, newPos);
+                    }
+                }
+            });
+            plonInput.addEventListener("input", () => setError(""));
+            dataInput.addEventListener("input", () => setError(""));
+
+            form.addEventListener("submit", (event) => {
+                event.preventDefault();
+                setError("");
+                idxInput.value = formatParcelId(idxInput.value);
+                let address;
+                try {
+                    address = nowyAdres(idxInput.value, plonInput.value, dataInput.value);
+                } catch (err) {
+                    setError(err.message);
+                    return;
+                }
+                savedAddresses.push(address);
+                saveToSession();
+                renderAddresses();
+                przygotujWTle(address);
+                form.reset();
+            });
+
+            $("clear-btn").addEventListener("click", () => {
+                savedAddresses = [];
+                saveToSession();
+                renderAddresses();
+            });
+
+            // Lista gatunków i zakres dat (kalendarz nie pozwoli wybrać przyszłości ani daty starszej niż 10 lat)
+            $("kr-crops").innerHTML = [...KR_CROPS].sort()
+                .map((crop) => `<option value="${esc(crop)}"></option>`).join("");
+            dataInput.max = isoLokalnie(new Date());
+            dataInput.min = najwczesniejszaData();
+            if (idxInput.value) idxInput.value = formatParcelId(idxInput.value);
+
+            // powrót strzałką "wstecz" z pamięci przeglądarki -> odśwież listę (zmiany ze strony z mapą)
+            window.addEventListener("pageshow", (event) => {
+                if (event.persisted) loadFromSession();
+            });
+            loadFromSession();
+        })();
+    </script>
+</body>
+</html>

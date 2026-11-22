@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- adres serwera API: na stronie www pusty (ten sam serwer), w aplikacji mobilnej ustawiany przez mobile/package.json -->
+    <script src="config.js"></script>
+    <link rel="icon" type="image/png" href="grafika/wodopoj-ikona.png">
+    <link rel="apple-touch-icon" href="grafika/wodopoj-ikona-180.png">
+    <title>Raport działki – Wodopój</title>
+    <style>
+        html { scroll-behavior: smooth; font-family: system-ui, -apple-system, sans-serif; background: #f4f6f8; color: #1e293b; }
+        body { margin: 0; display: flex; }
+        nav { width: 260px; position: fixed; height: 100vh; background: #fff; border-right: 1px solid #e2e8f0; padding: 24px; box-sizing: border-box; overflow-y: auto; display: flex; flex-direction: column; justify-content: space-between; }
+        nav h3 { margin-top: 0; font-size: 1rem; color: #0f172a; }
+        nav ul { list-style: none; padding: 0; margin: 0; }
+        nav li { margin-bottom: 12px; }
+        nav a { text-decoration: none; color: #475569; font-weight: 500; font-size: 0.92rem; }
+        nav a:hover { color: #2563eb; }
+        .print-btn { width: 100%; padding: 10px 14px; background: #2563eb; color: #fff; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; margin-top: 20px; }
+        .print-btn:hover { background: #1d4ed8; }
+
+        main { margin-left: 260px; padding: 36px 40px; max-width: 960px; width: 100%; box-sizing: border-box; }
+        h1 { margin: 0 0 8px 0; font-size: 1.75rem; color: #0f172a; }
+        .meta-line { color: #64748b; font-size: 0.95rem; margin: 0 0 24px 0; }
+        .badge-status { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 700; background: #fee2e2; color: #b91c1c; vertical-align: middle; margin-left: 10px; }
+
+        .report-card { background: #fff; padding: 28px 32px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); margin-bottom: 32px; }
+        .report-card h2 { margin-top: 0; font-size: 1.3rem; color: #0f172a; }
+        .report-card h3 { margin: 22px 0 8px 0; font-size: 1rem; color: #334155; }
+        .subtitle { color: #64748b; margin-top: -8px; margin-bottom: 18px; font-size: 0.95rem; }
+        .axes-info { font-size: 0.85rem; color: #64748b; margin-bottom: 14px; }
+
+        /* Kafelki wskaźników Etapu 1 */
+        .kpi-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 20px; }
+        .kpi-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 16px; }
+        .kpi-label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.03em; color: #64748b; margin-bottom: 4px; }
+        .kpi-val { font-size: 1.05rem; font-weight: 700; color: #0f172a; }
+        .kpi-sub { font-size: 0.8rem; color: #475569; margin-top: 3px; }
+
+        /* Rady i rekomendacje */
+        .advice { padding: 14px 18px; border-radius: 8px; margin-top: 14px; border-left: 4px solid #3b82f6; background: #eff6ff; }
+        .advice-warning { border-color: #f59e0b; background: #fffbeb; }
+        .advice-success { border-color: #10b981; background: #ecfdf5; }
+        .advice-danger { border-color: #ef4444; background: #fef2f2; }
+        .advice p { margin: 5px 0 0 0; font-size: 0.93rem; line-height: 1.5; }
+
+        /* Źródła i ograniczenia */
+        .sources-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; font-size: 0.88rem; color: #475569; }
+        .sources-grid ul { padding-left: 18px; margin: 6px 0 0 0; }
+        .sources-grid li { margin-bottom: 6px; line-height: 1.4; }
+        /* długie słowa i adresy łamią się zamiast wypychać tekst poza kartę */
+        .report-card, .state-box { overflow-wrap: anywhere; min-width: 0; }
+
+        /* Responsywność (mobile) */
+        @media (max-width: 860px) {
+            body { flex-direction: column; }
+            nav { position: static; width: 100%; height: auto; border-right: none; border-bottom: 1px solid #e2e8f0; padding: 16px 20px; }
+            main { margin-left: 0; padding: 20px; }
+            .kpi-grid, .sources-grid { grid-template-columns: 1fr; }
+        }
+
+        /* Wydruk / PDF */
+        @media print {
+            nav, .print-btn { display: none !important; }
+            main { margin-left: 0; padding: 0; max-width: 100%; }
+            .report-card { box-shadow: none; border: 1px solid #cbd5e1; break-inside: avoid; margin-bottom: 20px; }
+        }
+
+        /* Formularz parametrów w menu */
+        .param-form { margin-top: 24px; display: flex; flex-direction: column; gap: 10px; font-size: 0.88rem; }
+        .param-form label { display: flex; flex-direction: column; gap: 4px; color: #334155; font-weight: 600; }
+        .param-form label.check { flex-direction: row; align-items: center; gap: 8px; font-weight: 500; }
+        .param-form input[type=date] { padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.9rem; }
+        .back-link { display: block; margin-bottom: 18px; color: #0f766e !important; font-weight: 600 !important; }
+        .secondary-btn { background: #0f766e; }
+        .secondary-btn:hover { background: #115e59; }
+        .badge-status.mid { background: #fef3c7; color: #b45309; }
+        .badge-status.low { background: #dcfce7; color: #15803d; }
+        .badge-status.none { background: #e2e8f0; color: #475569; }
+        .state-box { background: #fff; padding: 28px 32px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); }
+        .state-box.error { border-left: 4px solid #ef4444; }
+        .data-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; margin-top: 8px; }
+        .data-table td { padding: 6px 8px; border-bottom: 1px solid #e2e8f0; }
+        .data-table td:last-child { text-align: right; font-weight: 600; color: #0f172a; }
+        @media print { .param-form, .back-link { display: none !important; } }
+    </style>
+    <!-- czcionka z naszego serwera (bez Google Fonts): mniej połączeń, tekst od razu widoczny -->
+    <link rel="preload" href="/czcionki/atkinson-hyperlegible-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/czcionki/atkinson-hyperlegible-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/czcionki/czcionki.css">
+    <style id="motyw">
+        /* ===== Motyw „Pole i woda” – wspólny dla wszystkich stron ===== */
+        :root {
+            --run: #2E6B3A;          /* zieleń łanu – przyciski, nagłówki */
+            --run-ciemna: #1F4D29;
+            --tekst: #1E2A1C;        /* ciemna ziemia – tekst */
+            --laka: #EDF3E6;         /* jasna łąka – tła pól */
+            --tlo: #F6F8F3;          /* tło strony */
+            --linia: #D5DFCB;        /* obramowania */
+            --woda: #1C6DA8;         /* woda – akcent, fokus, linki */
+            --klos: #C98E0A;         /* kłos – daty, ostrzeżenia */
+            --rdza: #B3261E;         /* błędy, usuwanie */
+            --szary: #5B6757;
+        }
+        html { -webkit-text-size-adjust: 100%; }
+        body {
+            font-family: "Atkinson Hyperlegible", system-ui, sans-serif !important;
+            background: var(--tlo) !important;
+            color: var(--tekst) !important;
+            font-size: 17px;
+            line-height: 1.5;
+        }
+        /* Pasek z nazwą: bruzdy pola + linia wody */
+        .masthead {
+            background-color: var(--run);
+            background-image: repeating-linear-gradient(115deg,
+                rgba(255,255,255,0.07) 0 14px, rgba(255,255,255,0) 14px 34px);
+            color: #fff;
+            border-bottom: 5px solid var(--woda);
+        }
+        .masthead-inner { max-width: 920px; margin: 0 auto; padding: 18px 20px 20px; }
+        .masthead-name { margin: 0; font-size: 1.55rem; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; }
+        .masthead-sub { margin: 4px 0 0; font-size: 1rem; color: #DCEBD6; max-width: 60ch; }
+        .masthead a { color: #fff; }
+
+        h1, h2, h3 { color: var(--tekst); }
+        h1 { font-size: 1.6rem; line-height: 1.2; }
+
+        /* Pola formularzy – duże, czytelne, wygodne na telefonie */
+        input[type=text], input[type=date], input:not([type]), select {
+            min-height: 48px;
+            font-size: 1.05rem !important;
+            font-family: inherit;
+            color: var(--tekst);
+            background: #fff;
+            border: 2px solid var(--linia) !important;
+            border-radius: 10px !important;
+            padding: 0.55rem 0.75rem !important;
+        }
+        input:focus, select:focus, button:focus-visible, a:focus-visible {
+            outline: 3px solid var(--woda) !important;
+            outline-offset: 2px;
+            border-color: var(--woda) !important;
+        }
+        input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--run); }
+
+        /* Przyciski */
+        button, .map-btn, .analyze-link, .print-btn {
+            font-family: inherit !important;
+            font-weight: 700 !important;
+            border-radius: 10px !important;
+            min-height: 44px;
+            transition: background-color 0.15s ease;
+        }
+        button { background: var(--run) !important; color: #fff !important; border: none; }
+        button:hover:not(:disabled) { background: var(--run-ciemna) !important; }
+        button:disabled { background: #A9B5A3 !important; color: #fff !important; }
+        button.secondary, .secondary {
+            background: #fff !important; color: var(--run) !important;
+            border: 2px solid var(--run) !important;
+        }
+        button.secondary:hover:not(:disabled) { background: var(--laka) !important; }
+        button.danger, #saved-list button.danger, #clear-btn {
+            background: #fff !important; color: var(--rdza) !important;
+            border: 2px solid #E6B8B4 !important;
+        }
+        button.danger:hover:not(:disabled), #clear-btn:hover:not(:disabled) { background: #FBEDEC !important; }
+        .analyze-link {
+            display: inline-flex !important; align-items: center; justify-content: center;
+            background: var(--woda) !important; color: #fff !important; text-decoration: none;
+            padding: 0.5rem 1rem !important; font-size: 0.95rem !important;
+        }
+        .analyze-link:hover { background: #155787 !important; }
+
+        .hint, .meta-info { color: var(--szary) !important; }
+        .error, .blad { color: var(--rdza) !important; font-weight: 700; }
+
+        @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+        @media print { .masthead { display: none !important; } }
+
+        nav { background: #fff !important; border-right: 1px solid var(--linia) !important; }
+        /* Logo Wodopój na bieli, pod nim pasek bruzd pola i linia wody (jak w nagłówku pozostałych stron) */
+        .nav-brand { margin: -24px -24px 18px; background: #fff; }
+        .nav-brand a { display: block; padding: 16px 24px 8px; line-height: 0; }
+        .nav-brand img { width: 100%; max-width: 210px; height: auto; }
+        .nav-brand p { margin: 0; padding: 0 24px 14px; color: var(--run-ciemna); font-weight: 700; font-size: 0.95rem; line-height: 1.3; }
+        .nav-brand::after {
+            content: ""; display: block; height: 10px;
+            background-color: var(--run);
+            background-image: repeating-linear-gradient(115deg, rgba(255,255,255,0.10) 0 14px, rgba(255,255,255,0) 14px 34px);
+            border-bottom: 5px solid var(--woda);
+        }
+        nav h3 { color: var(--szary) !important; font-size: 0.95rem !important; }
+        nav a { color: var(--tekst) !important; font-size: 0.98rem !important; }
+        nav a:hover { color: var(--woda) !important; }
+        .back-link { color: var(--run) !important; }
+        .print-btn { background: var(--run) !important; padding: 12px 14px !important; }
+        .secondary-btn { background: #fff !important; color: var(--run) !important; border: 2px solid var(--run) !important; }
+        .secondary-btn:hover { background: var(--laka) !important; }
+        .param-form label { color: var(--tekst) !important; font-size: 0.95rem; }
+        main h1 { font-size: 1.85rem !important; }
+        .meta-line { color: var(--szary) !important; font-size: 1rem !important; }
+        .badge-status { background: #FBEDEC !important; color: var(--rdza) !important; font-size: 0.9rem !important; padding: 5px 12px !important; }
+        .badge-status.mid { background: #FBF0D4 !important; color: #7A5807 !important; }
+        .badge-status.low { background: var(--laka) !important; color: var(--run-ciemna) !important; }
+        .badge-status.none { background: #E9ECE6 !important; color: var(--szary) !important; }
+        .report-card, .state-box { border: 1px solid var(--linia); border-radius: 16px !important; box-shadow: none !important; }
+        .report-card h2 { color: var(--run-ciemna) !important; font-size: 1.35rem !important; }
+        .report-card h3 { color: var(--tekst) !important; }
+        .subtitle, .axes-info { color: var(--szary) !important; }
+        .kpi-box { background: var(--laka) !important; border: none !important; border-radius: 12px !important; }
+        .kpi-label { text-transform: none !important; letter-spacing: 0 !important; font-size: 0.9rem !important; color: var(--szary) !important; }
+        .kpi-val { font-size: 1.2rem !important; }
+        .advice { border-left-width: 5px !important; border-radius: 10px !important; border-color: var(--woda) !important; background: #EAF2F9 !important; }
+        .advice-warning { border-color: var(--klos) !important; background: #FBF3DF !important; }
+        .advice-success { border-color: var(--run) !important; background: var(--laka) !important; }
+        .advice-danger { border-color: var(--rdza) !important; background: #FBEDEC !important; }
+        .advice p { font-size: 1rem !important; }
+        .data-table td { border-bottom-color: var(--linia) !important; padding: 8px !important; }
+        .state-box.error { border-left: 6px solid var(--rdza) !important; }
+        .state-box a { color: var(--run); font-weight: 700; }
+        @media print { .nav-brand { display: none !important; } }
+
+        /* Postęp analizy na żywo i szkielet raportu (miejsce zarezerwowane, treść nie skacze) */
+        .postep-box { background: #fff; border: 1px solid var(--linia); border-radius: 12px; padding: 20px 24px; margin-bottom: 24px; }
+        .postep-naglowek { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0 0 12px; font-weight: 700; }
+        .postep-czas { color: var(--szary); font-weight: 400; font-variant-numeric: tabular-nums; }
+        .postep { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 20px; }
+        .postep li { display: flex; align-items: center; gap: 10px; min-height: 28px; color: var(--szary); }
+        .postep li .ikona { width: 20px; height: 20px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; border-radius: 50%; }
+        .postep li[data-s="czeka"] .ikona { border: 2px solid var(--linia); }
+        .postep li[data-s="start"] .ikona { border: 3px solid var(--linia); border-top-color: var(--woda); animation: obrot 0.8s linear infinite; }
+        .postep li[data-s="ok"] { color: var(--tekst); }
+        .postep li[data-s="ok"] .ikona { background: var(--run); color: #fff; }
+        .postep li[data-s="ok"] .ikona::after { content: "✓"; font-size: 0.8rem; }
+        .postep li[data-s="brak"] .ikona, .postep li[data-s="limit"] .ikona { background: #FBF3DF; color: #8A6408; }
+        .postep li[data-s="brak"] .ikona::after { content: "–"; }
+        .postep li[data-s="limit"] .ikona::after { content: "!"; }
+        .postep li[data-s="blad"] .ikona { background: #FBEDEC; color: var(--rdza); }
+        .postep li[data-s="blad"] .ikona::after { content: "✕"; font-size: 0.8rem; }
+        .postep li .opis-stanu { font-size: 0.85rem; color: var(--szary); }
+        @keyframes obrot { to { transform: rotate(360deg); } }
+        .szkielet { background: #fff; border-radius: 12px; padding: 28px 32px; margin-bottom: 32px; }
+        .szkielet .pasek { background: var(--laka); border-radius: 8px; height: 18px; margin-bottom: 14px; }
+        .szkielet .kafle { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin: 20px 0; }
+        .szkielet .kafel { background: var(--laka); border-radius: 12px; height: 84px; }
+        .szkielet .wykres { background: var(--laka); border-radius: 12px; height: 220px; }
+        main.przeliczanie > * { opacity: 0.55; transition: opacity 0.15s ease; }
+        @media (max-width: 860px) { .postep, .szkielet .kafle { grid-template-columns: 1fr; } }
+        @media (prefers-reduced-motion: reduce) { .postep li[data-s="start"] .ikona { animation: none; border-color: var(--woda); } }
+        @media print { .postep-box, .szkielet { display: none !important; } }
+
+        /* ===== Wydruk / PDF: spokojny raport na A4 zamiast zrzutu strony internetowej ===== */
+        .druk-naglowek { display: none; }
+        /* Margines kartki = 0: wtedy ani Firefox, ani Chrome nie drukują własnych nagłówków i stopek
+           (data, adres URL, tytuł strony, "1 of 3"). Marginesy robi wypełnienie <main>, powtarzane na każdej stronie. */
+        @page { size: A4; margin: 0; }
+        @media print {
+            html, body { background: #fff !important; }
+            body { display: block !important; font-size: 10pt !important; line-height: 1.45 !important; color: #1E2A1C !important; }
+            nav, .print-btn, .param-form, .back-link, .postep-box, .szkielet { display: none !important; }
+            main {
+                margin: 0 !important; max-width: none !important; width: auto !important;
+                padding: 15mm 15mm 16mm !important;
+                -webkit-box-decoration-break: clone; box-decoration-break: clone;   /* margines na każdej stronie */
+            }
+            p, li { orphans: 3; widows: 3; }
+            a { color: inherit !important; text-decoration: none !important; }
+
+            /* nagłówek raportu: nazwa, data wygenerowania, linia w kolorze pola */
+            .druk-naglowek {
+                display: flex !important; justify-content: space-between; align-items: baseline;
+                border-bottom: 1.5pt solid var(--run); padding-bottom: 2mm; margin-bottom: 5mm;
+                font-size: 9pt; color: #5B6757;
+            }
+            .druk-naglowek { align-items: center !important; }
+            .druk-marka { display: inline-flex; align-items: center; gap: 4mm; color: var(--run-ciemna); font-weight: 700; font-size: 9.5pt; }
+            .druk-marka img { height: 9mm; width: auto; }
+            main > h1 { font-size: 18pt !important; margin: 0 0 1.5mm !important; }
+            .badge-status { font-size: 9pt !important; border: 1pt solid currentColor; background: none !important; padding: 0.5mm 2.5mm !important; }
+            .meta-line { font-size: 9.5pt !important; margin: 0 0 6mm !important; color: #3F4A3C !important; }
+
+            /* sekcje: bez kart i cieni, oddzielone kreską; mogą się dzielić między stronami */
+            .report-card {
+                background: none !important; box-shadow: none !important; border: none !important; border-radius: 0 !important;
+                border-top: 1pt solid #C9D4BE !important; padding: 4mm 0 0 !important; margin: 0 0 6mm !important;
+                break-inside: auto !important;
+            }
+            .report-card h2 { font-size: 13pt !important; margin: 0 0 1mm !important; color: var(--run-ciemna) !important; break-after: avoid; }
+            .report-card h3 { font-size: 10.5pt !important; margin: 4mm 0 1.5mm !important; break-after: avoid; }
+            .subtitle { font-size: 9pt !important; margin: 0 0 3mm !important; }
+
+            /* kafelki z liczbami: zawsze 2 kolumny (wydruk nie może dostać układu telefonu) */
+            .kpi-grid { grid-template-columns: 1fr 1fr !important; gap: 2.5mm !important; margin-bottom: 4mm !important; }
+            .kpi-box { background: none !important; border: 0.75pt solid #C9D4BE !important; border-radius: 2mm !important;
+                       padding: 2.5mm 3mm !important; break-inside: avoid; }
+            .kpi-label { font-size: 8.5pt !important; }
+            .kpi-val { font-size: 12pt !important; }
+            .kpi-sub { font-size: 8pt !important; }
+            .axes-info { font-size: 8.5pt !important; }
+            .report-card svg { max-height: 58mm; width: 100%; break-inside: avoid; }
+
+            /* zalecenia: kolorowa kreska z lewej zamiast wypełnionego tła - czytelne i oszczędne w tuszu */
+            .advice { background: none !important; border-radius: 0 !important; border-left-width: 2.5pt !important;
+                      padding: 1.5mm 0 1.5mm 3.5mm !important; margin-top: 2.5mm !important; break-inside: avoid; }
+            .advice strong { font-size: 9.5pt; }
+            .advice p { font-size: 10pt !important; margin-top: 0.5mm !important; }
+
+            /* źródła i ograniczenia */
+            /* krótkie sekcje 2 i 3 w całości na jednej stronie - nagłówek nie zostaje sam na dole kartki */
+            #retencja-i-agrotechnika, #nawadnianie { break-inside: avoid; page-break-inside: avoid; }
+            .subtitle { break-after: avoid; page-break-after: avoid; }
+            /* tytuł "Dane wejściowe" i tabela zawsze razem (ok. 16 wierszy - mieszczą się na stronie) */
+            .blok-danych { break-inside: avoid; page-break-inside: avoid; }
+            .sources-grid { grid-template-columns: 1fr 1fr !important; gap: 6mm !important; font-size: 8.5pt !important; color: #3F4A3C !important; }
+            .sources-grid li { margin-bottom: 1mm !important; break-inside: avoid; }
+
+            /* tabela danych wejściowych */
+            .data-table { font-size: 9pt !important; }
+            .data-table td { padding: 1.2mm 2mm !important; border-bottom: 0.5pt solid #D5DFCB !important; }
+            .data-table tr { break-inside: avoid; }
+            .data-table tr:nth-child(even) td { background: #F5F8F1 !important; }
+            * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        }
+    </style>
+</head>
+<body>
+    <nav>
+        <div>
+            <div class="nav-brand">
+                <a href="/"><img src="grafika/wodopoj-logo.png" alt="Wodopój – strona główna" width="549" height="124"></a>
+                <p>Wodopój – źródło trafnych decyzji!</p>
+            </div>
+            <a href="/" class="back-link">← Wróć do listy działek</a>
+            <h3>Spis treści</h3>
+            <ul>
+                <li><a href="#ocena-wilgotnosci">1. Ocena wilgotności i podatności</a></li>
+                <li><a href="#retencja-i-agrotechnika">2. Retencja i agrotechnika</a></li>
+                <li><a href="#nawadnianie">3. Rekomendacja nawadniania</a></li>
+                <li><a href="#zrodla-i-ograniczenia">4. Źródła danych i ograniczenia</a></li>
+            </ul>
+
+            <form id="param-form" class="param-form">
+                <label>Data analizy
+                    <input type="date" id="data-input">
+                </label>
+                <label class="check">
+                    <input type="checkbox" id="nawadnianie-input"> Mam instalację nawadniającą
+                </label>
+                <span style="font-size:0.78rem; color:#64748b; font-weight:400;">Zmienia zalecenie w punkcie 3 (dawka i termin nawadniania).</span>
+                <button type="submit" class="print-btn secondary-btn">Przelicz raport</button>
+            </form>
+        </div>
+        <button class="print-btn" onclick="window.print()">Drukuj / Zapisz PDF</button>
+    </nav>
+
+    <main id="raport">
+        <div class="state-box">Ładowanie raportu…</div>
+    </main>
+
+    <script>
+    (() => {
+        const API = window.API_BASE || ""; // config.js: pusty na stronie www, adres serwera w aplikacji mobilnej
+        const main = document.getElementById("raport");
+        const params = new URLSearchParams(location.search);
+        const dataInput = document.getElementById("data-input");
+        const nawInput = document.getElementById("nawadnianie-input");
+
+        // --- Pomocnicze ---
+        const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
+            ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+        const mm = (v) => v === null || v === undefined ? "brak danych"
+            : `${v < 0 ? "−" : ""}${Math.abs(v).toLocaleString("pl-PL", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} mm`;
+        const plDate = (iso) => iso ? iso.split("-").reverse().join(".") : "";
+        const isoLokalnie = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        const today = () => isoLokalnie(new Date());
+
+        const RYZYKO = {
+            "KRYTYCZNE": { tekst: "Krytyczne ryzyko suszy", klasa: "", kolor: "#dc2626", rada: "advice-danger" },
+            "WYSOKIE": { tekst: "Wysokie ryzyko suszy", klasa: "", kolor: "#dc2626", rada: "advice-danger" },
+            "UMIARKOWANE": { tekst: "Umiarkowane ryzyko suszy", klasa: "mid", kolor: "#b45309", rada: "advice-warning" },
+            "NISKIE": { tekst: "Niskie ryzyko suszy", klasa: "low", kolor: "#15803d", rada: "advice-success" },
+        };
+        const ryzyko = (r) => RYZYKO[r] || { tekst: "Ryzyko nieokreślone (brak danych)", klasa: "none", kolor: "#475569", rada: "advice" };
+
+        function advices(list, cls, label) {
+            if (!list || !list.length) return '<p class="subtitle">Brak zaleceń dla tej działki.</p>';
+            return list.map((t, i) => `
+                <div class="advice ${cls}">
+                    <strong>${esc(label)} #${i + 1}</strong>
+                    <p>${esc(t)}</p>
+                </div>`).join("");
+        }
+
+        // Wykres: bilans 60 dni vs norma 10-letnia (norma = bilans - odchylenie)
+        function chart(bilans, roznica) {
+            if (bilans === null || bilans === undefined) return "";
+            const norma = roznica === null || roznica === undefined ? null : +(bilans - roznica).toFixed(1);
+            const vals = [bilans, norma].filter((v) => v !== null);
+            const lo = Math.min(0, ...vals) * 1.15, hi = Math.max(0, ...vals) * 1.15;
+            const span = (hi - lo) || 1;
+            const X0 = 220, X1 = 700;
+            const x = (v) => X0 + (v - lo) / span * (X1 - X0);
+            const ticks = Array.from({ length: 5 }, (_, i) => lo + span * i / 4);
+            const bar = (v, y, color, label) => {
+                const a = Math.min(x(0), x(v)), w = Math.max(2, Math.abs(x(v) - x(0)));
+                const tx = v < 0 ? a + 8 : a + w + 6, fill = v < 0 && w > 70 ? "#fff" : "#1e293b";
+                return `<text x="205" y="${y + 19}" font-size="12" font-weight="600" fill="#1e293b" text-anchor="end">${label}</text>
+                        <rect x="${a}" y="${y}" width="${w}" height="28" fill="${color}" rx="4"/>
+                        <text x="${tx}" y="${y + 18}" font-size="11.5" font-weight="700" fill="${fill}">${mm(v)}</text>`;
+            };
+            return `
+                <div class="axes-info">
+                    Porównanie: <strong>Bilans wodny 60 dni (${mm(bilans)})</strong>
+                    ${norma !== null ? ` vs <strong>Średnia 10-letnia (${mm(norma)})</strong> | Odchylenie: <strong>${mm(roznica)}</strong>` : " | brak średniej 10-letniej"}
+                </div>
+                <div class="chart-wrapper">
+                    <svg viewBox="0 0 760 155" width="100%" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px;">
+                        <g stroke="#e2e8f0" stroke-width="1">${ticks.map((t) => `<line x1="${x(t)}" y1="22" x2="${x(t)}" y2="122"/>`).join("")}</g>
+                        <line x1="${x(0)}" y1="20" x2="${x(0)}" y2="125" stroke="#64748b" stroke-width="1.5"/>
+                        <g font-size="11" fill="#64748b" text-anchor="middle">${ticks.map((t) => `<text x="${x(t)}" y="142">${mm(Math.round(t))}</text>`).join("")}</g>
+                        ${bar(bilans, 36, bilans < 0 ? "#ef4444" : "#10b981", "Bilans z 60 dni")}
+                        ${norma !== null ? bar(norma, 82, "#64748b", "Norma 10-letnia") : ""}
+                    </svg>
+                </div>`;
+        }
+
+        const DANE = [
+            ["opad_60d_mm", "Opady – ostatnie 60 dni", "mm"], ["et0_60d_mm", "Parowanie ET₀ – 60 dni", "mm"],
+            ["opad_60d_srednia_10lat_mm", "Opady – średnia 10 lat (ten sam okres)", "mm"],
+            ["et0_60d_srednia_10lat_mm", "Parowanie ET₀ – średnia 10 lat (ten sam okres)", "mm"],
+            ["lata_z_deficytem_10l", "Lata z niedoborem wody (z ostatnich 10)", ""],
+            ["miesiace_najwiekszego_deficytu", "Miesiące największego niedoboru", ""],
+            ["opad_14d_po_dacie_mm", "Opady – 14 dni po dacie analizy", "mm"],
+            ["ndvi", "NDVI (Sentinel-2)", ""], ["ndmi", "NDMI (Sentinel-2)", ""],
+            ["data_sceny_satelitarnej", "Data zobrazowania Sentinel-2", ""],
+            ["kategoria_gleby", "Kategoria gleby", ""], ["pojemnosc_wodna_gleby_mm", "Pojemność wodna gleby (szac.)", "mm"],
+            ["nachylenie_deg", "Nachylenie terenu", "°"], ["ekspozycja", "Ekspozycja", ""],
+            ["odleglosc_od_wody_m", "Odległość od cieku / rowu", "m"],
+        ];
+        function daneWejsciowe(d, dataAnalizy) {
+            if (!d) return "";
+            const historyczna = dataAnalizy && dataAnalizy < today();
+            return `<table class="data-table">${DANE.map(([k, opis, j]) => {
+                const v = d[k];
+                if (k === "opad_14d_po_dacie_mm" && typeof v === "number") {
+                    opis = historyczna ? "Opady – 14 dni po dacie analizy (zmierzone)" : "Opady – prognoza na 14 dni";
+                }
+                if (k === "odleglosc_od_wody_m" && typeof v === "number" && v < 1) {
+                    return `<tr><td>${opis}</td><td>0 m (ciek/rów przecina działkę lub biegnie wzdłuż granicy)</td></tr>`;
+                }
+                const txt = v === null || v === undefined || v === "" ? "brak danych"
+                    : typeof v === "number" ? `${v.toLocaleString("pl-PL")}${j ? " " + j : ""}` : esc(v);
+                return `<tr><td>${opis}</td><td>${txt}</td></tr>`;
+            }).join("")}</table>`;
+        }
+
+        function render(r) {
+            const o = r.ocena, rek = r.rekomendacje, z = ryzyko(o.ryzyko_suszy);
+            // tytuł = domyślna nazwa pliku PDF przy "Zapisz jako PDF"
+            document.title = `Wodopój – raport działki ${r.dzialka.teryt} – ${plDate(r.data_analizy)}`;
+            const norma = o.bilans_wodny_60d_mm !== null && o.roznica_wzgledem_10lat_mm !== null
+                ? o.bilans_wodny_60d_mm - o.roznica_wzgledem_10lat_mm : null;
+            main.innerHTML = `
+                <div class="druk-naglowek">
+                    <span class="druk-marka"><img src="grafika/wodopoj-logo.png" alt="Wodopój"><span>źródło trafnych decyzji!</span></span>
+                    <span>Data raportu: ${plDate(today())}</span>
+                </div>
+                <h1>Działka ${esc(r.dzialka.teryt)} <span class="badge-status ${z.klasa}">${z.tekst}</span></h1>
+                <p class="meta-line">
+                    Uprawa: <strong>${esc(r.uprawa)}</strong> &nbsp;|&nbsp;
+                    Grupa upraw: <strong>${esc(r.profil_uprawy)}</strong> &nbsp;|&nbsp;
+                    Data analizy: <strong>${plDate(r.data_analizy)}</strong> &nbsp;|&nbsp;
+                    Powierzchnia: <strong>${esc(r.dzialka.powierzchnia_ha)} ha</strong>
+                </p>
+
+                <section id="ocena-wilgotnosci" class="report-card">
+                    <h2>1. Ocena stanu wilgotności i podatności historycznej</h2>
+                    <p class="subtitle">Diagnoza sytuacji wodnej działki na podstawie bilansu z ostatnich 60 dni i 10-letniego tła historycznego.</p>
+                    <div class="kpi-grid">
+                        <div class="kpi-box">
+                            <div class="kpi-label">Poziom ryzyka suszy</div>
+                            <div class="kpi-val" style="color:${z.kolor};">${z.tekst}</div>
+                            <div class="kpi-sub">Uprawa: ${esc(r.uprawa)} (${esc(r.profil_uprawy)})</div>
+                        </div>
+                        <div class="kpi-box">
+                            <div class="kpi-label">Podatność gleby na suszę</div>
+                            <div class="kpi-val">${esc(o.podatnosc_historyczna)}</div>
+                        </div>
+                        <div class="kpi-box">
+                            <div class="kpi-label">Bilans wodny (ostatnie 60 dni)</div>
+                            <div class="kpi-val" style="color:${(o.bilans_wodny_60d_mm ?? 0) < 0 ? "#dc2626" : "#15803d"};">${mm(o.bilans_wodny_60d_mm)}</div>
+                            <div class="kpi-sub">Opady minus parowanie uprawy (P − ETc)</div>
+                        </div>
+                        <div class="kpi-box">
+                            <div class="kpi-label">Odchylenie od normy 10-letniej</div>
+                            <div class="kpi-val" style="color:${(o.roznica_wzgledem_10lat_mm ?? 0) < 0 ? "#dc2626" : "#15803d"};">${mm(o.roznica_wzgledem_10lat_mm)}</div>
+                            <div class="kpi-sub">${norma !== null ? `Średnia wieloletnia: ${mm(+norma.toFixed(1))}` : "Brak średniej wieloletniej"}</div>
+                        </div>
+                    </div>
+                    ${chart(o.bilans_wodny_60d_mm, o.roznica_wzgledem_10lat_mm)}
+                    <h3>Uzasadnienie oceny stanu wilgotności</h3>
+                    ${advices(o.uzasadnienie, z.rada, "Uzasadnienie")}
+                </section>
+
+                <section id="retencja-i-agrotechnika" class="report-card">
+                    <h2>2. Rekomendacje retencyjne i agrotechniczne</h2>
+                    <p class="subtitle">Zalecenia wynikające bezpośrednio z oceny stanu wilgotności oraz warunków lokalnych działki.</p>
+                    <h3>Rekomendacje retencyjne</h3>
+                    ${advices(rek.retencyjne, "advice-warning", "Rekomendacja retencyjna")}
+                    <h3>Rekomendacje agrotechniczne</h3>
+                    ${advices(rek.agrotechniczne, "advice-success", "Rekomendacja agrotechniczna")}
+                </section>
+
+                <section id="nawadnianie" class="report-card">
+                    <h2>3. Rekomendacja nawadniania (opcjonalna)</h2>
+                    <p class="subtitle">Wskazówki dotyczące zasadności, terminu i sposobu nawadniania dla wybranej uprawy.</p>
+                    <div class="advice">
+                        <strong>Zalecenie nawadniania</strong>
+                        <p>${esc(rek.nawadnianie)}</p>
+                    </div>
+                </section>
+
+                <section id="zrodla-i-ograniczenia" class="report-card">
+                    <h2>4. Źródła danych oraz ograniczenia i niepewność raportu</h2>
+                    <div class="sources-grid">
+                        <div>
+                            <strong>Wykorzystane źródła danych (raport z dnia ${plDate(today())})</strong>
+                            <ul>${(r.zrodla || []).map((s) => `<li>${esc(s)}</li>`).join("")}</ul>
+                        </div>
+                        <div>
+                            <strong>Ograniczenia i poziom niepewności</strong>
+                            <ul>${(r.ograniczenia || []).map((s) => `<li>${esc(s)}</li>`).join("")}</ul>
+                        </div>
+                    </div>
+                    <div class="blok-danych">
+                        <h3>Dane wejściowe użyte w analizie</h3>
+                        ${daneWejsciowe(r.dane_wejsciowe, r.data_analizy)}
+                    </div>
+                    <p class="subtitle" style="margin-top:12px;">Czas analizy: ${esc(r.czas_analizy_s)} s</p>
+                </section>`;
+        }
+
+        // --- Postęp analizy na żywo ---
+        const MODULY = [
+            ["dzialka", "Granice działki (GUGiK)"],
+            ["pogoda", "Pogoda z ostatnich 60 dni"],
+            ["pogoda10", "Pogoda z 10 lat (norma)"],
+            ["rzezba", "Ukształtowanie terenu"],
+            ["satelita", "Zdjęcie satelitarne Sentinel-2"],
+            ["gleba", "Gleba (SoilGrids)"],
+            ["hydro", "Odległość od wody (OpenStreetMap)"],
+        ];
+        const OPIS_STANU = { brak: "brak danych", limit: "za długo – pominięto", blad: "błąd" };
+        const przelBtn = document.querySelector("#param-form button[type=submit]");
+        const przelTekst = przelBtn.textContent;
+        let zegar = null;
+        let aktywne = null; // AbortController bieżącej analizy
+
+        function zajety(tak) {
+            przelBtn.disabled = tak;
+            przelBtn.textContent = tak ? "Liczę…" : przelTekst;
+            nawInput.disabled = tak;
+        }
+
+        function pokazPostep(teryt, uprawa) {
+            const data = params.get("data") || today();
+            main.innerHTML = `
+                <h1>Działka ${esc(teryt)}</h1>
+                <p class="meta-line">Uprawa: <strong>${esc(uprawa)}</strong> &nbsp;|&nbsp; Data analizy: <strong>${plDate(data)}</strong></p>
+                <div class="postep-box" role="status" aria-live="polite">
+                    <p class="postep-naglowek"><span>Pobieram dane o działce…</span><span class="postep-czas" id="postep-czas">0 s</span></p>
+                    <ul class="postep">${MODULY.map(([k, opis]) =>
+                        `<li data-m="${k}" data-s="czeka"><span class="ikona" aria-hidden="true"></span><span>${opis} <span class="opis-stanu"></span></span></li>`).join("")}
+                    </ul>
+                </div>
+                <div class="szkielet" aria-hidden="true">
+                    <div class="pasek" style="width:55%"></div><div class="pasek" style="width:80%"></div>
+                    <div class="kafle"><div class="kafel"></div><div class="kafel"></div><div class="kafel"></div><div class="kafel"></div></div>
+                    <div class="wykres"></div>
+                </div>
+                <div class="szkielet" aria-hidden="true"><div class="pasek" style="width:40%"></div><div class="pasek"></div><div class="pasek" style="width:70%"></div></div>`;
+            const t0 = Date.now();
+            clearInterval(zegar);
+            zegar = setInterval(() => {
+                const el = document.getElementById("postep-czas");
+                if (el) el.textContent = `${Math.round((Date.now() - t0) / 1000)} s`; else clearInterval(zegar);
+            }, 1000);
+        }
+
+        function ustawModul(modul, status) {
+            const li = main.querySelector(`.postep li[data-m="${modul}"]`);
+            if (!li) return;
+            const obecny = li.dataset.s;
+            if (obecny === "limit") return; // moduł pominięty - późniejsze "ok" z tła nie trafi do raportu
+            if (status === "start" && obecny !== "czeka") return;
+            li.dataset.s = status;
+            li.querySelector(".opis-stanu").textContent = OPIS_STANU[status] ? `(${OPIS_STANU[status]})` : "";
+        }
+
+        function pokazBlad(tekst) {
+            main.innerHTML = `<div class="state-box error"><strong>Nie udało się wygenerować raportu.</strong><p>${esc(tekst)}</p><a href="/">← Wróć do listy</a></div>`;
+        }
+
+        /** Czyta strumień Server-Sent Events i woła onZdarzenie dla każdego bloku "data: {...}". */
+        async function czytajStrumien(res, onZdarzenie) {
+            const reader = res.body.getReader();
+            const dekoder = new TextDecoder();
+            let bufor = "";
+            for (;;) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                bufor += dekoder.decode(value, { stream: true });
+                let i;
+                while ((i = bufor.indexOf("\n\n")) !== -1) {
+                    const blok = bufor.slice(0, i);
+                    bufor = bufor.slice(i + 2);
+                    for (const linia of blok.split("\n")) {
+                        if (linia.startsWith("data: ")) onZdarzenie(JSON.parse(linia.slice(6)));
+                    }
+                }
+            }
+        }
+
+        function zapytanie() {
+            const q = new URLSearchParams({ teryt: params.get("teryt"), uprawa: params.get("uprawa") });
+            if (params.get("data")) q.set("data", params.get("data"));
+            if (params.get("nawadnianie") === "true") q.set("nawadnianie", "true");
+            return q;
+        }
+
+        async function load() {
+            const teryt = params.get("teryt");
+            const uprawa = params.get("uprawa");
+            if (!teryt || !uprawa) {
+                main.innerHTML = `<div class="state-box error">Brak wybranej działki. <a href="/">Wróć do listy</a> i kliknij „Analizuj” przy działce.</div>`;
+                return;
+            }
+            if (aktywne) aktywne.abort();
+            const kontroler = new AbortController();
+            aktywne = kontroler;
+            pokazPostep(teryt, uprawa);
+            zajety(true);
+            try {
+                const res = await fetch(`${API}/api/analiza/strumien?` + zapytanie(), { cache: "no-store", signal: kontroler.signal });
+                if (!res.ok) {
+                    const body = await res.json().catch(() => ({}));
+                    throw new Error(body.detail || `Błąd serwera (${res.status})`);
+                }
+                let koniec = false;
+                const obsluz = (zd) => {
+                    if (zd.typ === "postep") ustawModul(zd.modul, zd.status);
+                    else if (zd.typ === "wynik") { koniec = true; render(zd.raport); }
+                    else if (zd.typ === "blad") { koniec = true; pokazBlad(zd.detail || `Błąd serwera (${zd.status})`); }
+                };
+                if (res.body && res.body.getReader) {
+                    await czytajStrumien(res, obsluz);
+                } else {
+                    // starsza przeglądarka bez czytania strumienia: całość naraz
+                    (await res.text()).split("\n").filter((l) => l.startsWith("data: "))
+                        .forEach((l) => obsluz(JSON.parse(l.slice(6))));
+                }
+                if (!koniec) throw new Error("Połączenie z serwerem zostało przerwane. Spróbuj ponownie.");
+            } catch (err) {
+                if (err.name === "AbortError") return; // zastąpione nowszą analizą
+                pokazBlad(err.message);
+            } finally {
+                if (aktywne === kontroler) {
+                    aktywne = null;
+                    clearInterval(zegar);
+                    zajety(false);
+                }
+            }
+        }
+
+        /** Przełącznik nawadniania: serwer przelicza tylko zalecenia na danych z pamięci (bez pobierania). */
+        async function przeliczSzybko() {
+            if (aktywne) return load();
+            zajety(true);
+            main.classList.add("przeliczanie");
+            const y = window.scrollY;
+            try {
+                const res = await fetch(`${API}/api/przelicz?` + zapytanie(), { cache: "no-store" });
+                if (res.status === 404) return load(); // analizy nie ma w pamięci serwera - pełna analiza
+                const body = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(body.detail || `Błąd serwera (${res.status})`);
+                render(body);
+                window.scrollTo(0, y);
+            } catch (err) {
+                pokazBlad(err.message);
+            } finally {
+                main.classList.remove("przeliczanie");
+                if (!aktywne) zajety(false);
+            }
+        }
+
+        // Formularz: zmiana daty / nawadniania -> nowy adres i ponowna analiza
+        dataInput.max = today();
+        dataInput.min = (() => { const d = new Date(); d.setFullYear(d.getFullYear() - 10); return isoLokalnie(d); })();
+        dataInput.value = params.get("data") || today();
+        nawInput.checked = params.get("nawadnianie") === "true";
+        document.getElementById("param-form").addEventListener("submit", (e) => {
+            e.preventDefault();
+            if (dataInput.value) params.set("data", dataInput.value); else params.delete("data");
+            if (nawInput.checked) params.set("nawadnianie", "true"); else params.delete("nawadnianie");
+            history.replaceState(null, "", "?" + params);
+            load();
+        });
+
+        // Zaznaczenie / odznaczenie "Mam instalację nawadniającą" od razu przelicza raport.
+        // Gdy data się nie zmieniła - szybkie przeliczenie samych zaleceń; gdy zmieniona - pełna analiza.
+        nawInput.addEventListener("change", () => {
+            const obecnaData = params.get("data") || today();
+            if (dataInput.value && dataInput.value !== obecnaData) {
+                document.getElementById("param-form").requestSubmit();
+                return;
+            }
+            if (nawInput.checked) params.set("nawadnianie", "true"); else params.delete("nawadnianie");
+            history.replaceState(null, "", "?" + params);
+            przeliczSzybko();
+        });
+
+        load();
+    })();
+    </script>
+</body>
+</html>
